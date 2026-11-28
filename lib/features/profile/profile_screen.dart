@@ -1457,7 +1457,7 @@ class _ProfileScreenState extends State<ProfileScreen>
                         c,
                         tileWidth * (columns > 1 ? 2 : 1) +
                             (columns > 1 ? AkibaSpacing.lg : 0),
-                        title: AkibaL10n.tr('account'),
+                        title: 'Mon compte',
                         icon: Icons.person_remove_outlined,
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,

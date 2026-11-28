@@ -61,3 +61,10 @@ client_secret_*.json
 
 # Données locales du serveur de sauvegarde (jamais versionnées)
 config_serveur/data/
+
+# Captures et journaux des tests reels sur telephone (28/11/2026)
+/screenshots/
+/logs/
+/build_apk.log
+/build_apk2.log
+/attach.log

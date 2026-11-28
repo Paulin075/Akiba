@@ -2189,7 +2189,36 @@ silencieuses et reprenables hors ligne.
 | `dart format lib test` | OK |
 | `flutter analyze` | **No issues found!** (0 problème) |
 | `flutter test` | **281 tests, tous passés** (dont 5 nouveaux) |
-| `adb devices` | **Aucun appareil détecté** : tests sur téléphone non exécutés (voir `RESTE_A_FAIRE.md`) |
+| `adb devices` puis build/install | **Samsung SM-G781V, Android 13** : APK debug installé et lancé |
+
+#### Test réel sur téléphone (28/11/2026, SM-G781V / Android 13)
+
+| Vérification | Résultat |
+| --- | --- |
+| En-tête d'accueil | Icône de **notification** à la place du bouton d'apparence, pastille rouge « 1 » quand un extrait attend, disparaît après traitement ✅ (captures 06, 43, 44) |
+| Comptes sous les actions rapides | Section « Mes comptes » + « Gérer », tuiles au style des actions rapides, soldes lisibles (Flooz 15 000 FCFA, autres 0) ✅ (capture 41) |
+| Modification directe du solde | Appui sur la somme → dialogue prérempli → écart écrit en « Ajustement » ✅ ; solde du portefeuille et total recalculés ✅ (captures 15, 24, 25) |
+| SMS détecté → modale préremplie | Bouton debug « SMS de test » : Flooz 25 000 (dépôt), Orabank 15 000 (retrait), opérateur, référence et date lus ✅ (captures 28, 30) |
+| Validation → écriture | La saisie rapide s'ouvre préremplie avec le **bon compte** (Orabank coché), note « SMS Orabank · Réf ORB4455 », avertissement de solde insuffisant, puis « Enregistré · Sortie enregistrée » et ligne « SMS Orabank · −15 000 FCFA » ✅ (captures 31-36) |
+| Ignorer | L'extrait quitte la file, aucune écriture, pastille remise à zéro ✅ (captures 29, 44) |
+| Persistance + ouverture automatique | SMS laissé en attente, application tuée (`am force-stop`), relance : **la modale s'ouvre seule** sur l'accueil avec la pastille à 1 ✅ (capture 43) |
+| Suppression de compte | Bouton en fin de Profil, dialogue de confirmation complet ; **non confirmé** pour ne pas effacer les données réelles du porteur ✅ (capture 13) |
+| Journaux | Aucune exception Flutter après corrections ; seuls les messages d'initialisation du moteur apparaissent |
+
+**Bug trouvé et corrigé grâce au téléphone** : le dialogue de modification de solde
+libérait son `TextEditingController` dès le retour de `showDialog`, alors que la
+route se refermait encore. Résultat à l'écran : écran d'erreur rouge
+(`A TextEditingController was used after being disposed`, puis
+`_dependents.isEmpty` et un `RenderFlex overflowed by 99847 pixels`). Le
+dialogue possède maintenant son contrôleur (`_BalanceDialog`, état propre) et ne
+le libère qu'au démontage réel. Vérifié après correction : ouverture puis
+annulation répétées sans aucune erreur.
+
+Autre correction issue des captures : le montant des tuiles de comptes était
+tronqué (« 40 000 FC… ») → `FittedBox(scaleDown)` dans `QuickActionTile` ; et le
+titre de la tuile de suppression affichait la clé brute `account` → « Mon compte ».
+
+Captures conservées dans `screenshots/` (hors dépôt Git).
 
 #### Ce qui n'est **pas** fait (volontairement ou faute d'appareil)
 

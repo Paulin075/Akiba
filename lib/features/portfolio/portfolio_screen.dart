@@ -811,65 +811,16 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
   /// catégorie « Ajustement »), visible dans les mouvements et annulable. Le
   /// total des comptes reste donc toujours la somme des mouvements.
   Future<void> _editBalance(AccountBalance item) async {
-    final TextEditingController controller = TextEditingController(
-      text: '${item.balance}',
-    );
+    // Le contrôleur de saisie appartient au dialogue (`_BalanceDialog`) : le
+    // détruire ici, dès le retour de `showDialog`, le laissait vivant pour
+    // l'animation de fermeture et provoquait une assertion Flutter
+    // (« A TextEditingController was used after being disposed ») puis un écran
+    // d'erreur rouge, constaté sur téléphone.
     final int? target = await showDialog<int>(
       context: context,
-      builder: (BuildContext context) {
-        final AkibaColors c = AkibaColors.of(context);
-        return AlertDialog(
-          backgroundColor: c.surface,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(AkibaRadii.card),
-          ),
-          title: Text('Solde de ${item.account.name}'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              Text(
-                'Saisissez le montant réellement disponible. L’écart sera '
-                'enregistré comme un ajustement.',
-                style: AkibaTypography.legend.copyWith(color: c.textMuted),
-              ),
-              const SizedBox(height: AkibaSpacing.md),
-              TextField(
-                controller: controller,
-                autofocus: true,
-                keyboardType: const TextInputType.numberWithOptions(
-                  signed: true,
-                ),
-                inputFormatters: <TextInputFormatter>[
-                  FilteringTextInputFormatter.allow(RegExp(r'[0-9-]')),
-                ],
-                decoration: InputDecoration(
-                  labelText: 'Montant en ${AkibaMoney.currency}',
-                  helperText:
-                      'Solde actuel : '
-                      '${AkibaMoney.format(item.balance, masked: false)}',
-                ),
-              ),
-            ],
-          ),
-          actions: <Widget>[
-            TextButton(
-              onPressed: () => Navigator.of(context).pop(),
-              child: const Text('Annuler'),
-            ),
-            FilledButton(
-              onPressed: () {
-                final int? value = int.tryParse(controller.text.trim());
-                if (value == null) return;
-                Navigator.of(context).pop(value);
-              },
-              child: const Text('Enregistrer'),
-            ),
-          ],
-        );
-      },
+      builder: (BuildContext context) =>
+          _BalanceDialog(accountName: item.account.name, balance: item.balance),
     );
-    controller.dispose();
     if (target == null || !mounted) return;
 
     final int delta = target - item.balance;
@@ -1219,6 +1170,84 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
 
   static String _capitalize(String value) =>
       value.isEmpty ? value : '${value[0].toUpperCase()}${value.substring(1)}';
+}
+
+/// Dialogue de modification directe d'un solde.
+///
+/// Il possède son `TextEditingController` et ne le libère qu'au démontage réel
+/// de la route, après l'animation de fermeture.
+class _BalanceDialog extends StatefulWidget {
+  const _BalanceDialog({required this.accountName, required this.balance});
+
+  final String accountName;
+  final int balance;
+
+  @override
+  State<_BalanceDialog> createState() => _BalanceDialogState();
+}
+
+class _BalanceDialogState extends State<_BalanceDialog> {
+  late final TextEditingController _controller = TextEditingController(
+    text: '${widget.balance}',
+  );
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final AkibaColors c = AkibaColors.of(context);
+    return AlertDialog(
+      backgroundColor: c.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AkibaRadii.card),
+      ),
+      title: Text('Solde de ${widget.accountName}'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Text(
+            'Saisissez le montant réellement disponible. L’écart sera '
+            'enregistré comme un ajustement.',
+            style: AkibaTypography.legend.copyWith(color: c.textMuted),
+          ),
+          const SizedBox(height: AkibaSpacing.md),
+          TextField(
+            controller: _controller,
+            autofocus: true,
+            keyboardType: const TextInputType.numberWithOptions(signed: true),
+            inputFormatters: <TextInputFormatter>[
+              FilteringTextInputFormatter.allow(RegExp(r'[0-9-]')),
+            ],
+            decoration: InputDecoration(
+              labelText: 'Montant en ${AkibaMoney.currency}',
+              helperText:
+                  'Solde actuel : '
+                  '${AkibaMoney.format(widget.balance, masked: false)}',
+            ),
+          ),
+        ],
+      ),
+      actions: <Widget>[
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Annuler'),
+        ),
+        FilledButton(
+          onPressed: () {
+            final int? value = int.tryParse(_controller.text.trim());
+            if (value == null) return;
+            Navigator.of(context).pop(value);
+          },
+          child: const Text('Enregistrer'),
+        ),
+      ],
+    );
+  }
 }
 
 class _PortfolioData {

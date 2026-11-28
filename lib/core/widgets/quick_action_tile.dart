@@ -64,15 +64,19 @@ class QuickActionTile extends StatelessWidget {
                 ),
                 if (caption != null) ...<Widget>[
                   const SizedBox(height: 2),
-                  Text(
-                    caption!,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontSize: 10.5,
-                      fontWeight: FontWeight.w500,
-                      color: c.textMuted,
+                  // Montant d'un compte : il réduit son corps plutôt que d'être
+                  // tronqué (« 40 000 FC… »), comme sur les cartes de solde.
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      caption!,
+                      maxLines: 1,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w500,
+                        color: c.textMuted,
+                      ),
                     ),
                   ),
                 ],
