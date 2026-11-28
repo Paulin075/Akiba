@@ -1123,3 +1123,48 @@ redépart à zéro), et il évite qu'un tiers puisse réinitialiser l'accès.
 | Code hors réglages, enveloppe, journaux | ✅ test (`settings.raw('backup_code')` vide, enveloppe sans `1234`) |
 | Anciennes enveloppes (Google, clé d'appareil) encore lisibles | ✅ tests |
 | Robustesse réelle du code à 4 chiffres | 🔒 limite documentée, non contournable sans phrase secrète |
+
+---
+
+## Revue du 28/11/2026 — file SMS, suppression de compte, sauvegardes
+
+### Nouveaux points contrôlés
+
+| Contrôle | Résultat |
+| --- | --- |
+| Texte des SMS non confirmés | Stocké **uniquement** dans `settings` (SQLCipher AES-256), jamais dans un fichier, `SharedPreferences` ou journal. Déduplication et expiration à 7 jours (aucune accumulation sans limite). ✅ code |
+| Écriture comptable depuis un SMS | Toujours après confirmation dans la modale ; aucune écriture automatique. ✅ code |
+| Suppression de compte — portée locale | `wipeLocalData()` efface `transactions`, `budgets`, `needs`, `debts`, `third_parties`, `savings_pots`, `accounts`, `settings` dans **une transaction** (pas d'état partiel), puis `resetToDefaults()` vide l'état de session (prénom, PIN haché, jetons de réglages). ✅ code |
+| Suppression de compte — secrets hors base | `GoogleDriveService.signOut()` efface jeton d'accès, jeton de rafraîchissement, e-mail et identifiant du coffre système ; `SecureLabTokenStore.delete()` retire le jeton Home Lab ; la clé IA est scellée dans `settings` (donc effacée) ; la photo locale est supprimée. ✅ code |
+| Suppression de compte — distant | `deleteAllBackups()` supprime tous les fichiers `.akiba` de `appDataFolder` ; `deleteRemote()` appelle DELETE sur Home Lab. Un échec est **annoncé** à la personne, pas masqué. ⚠️ non testé contre un vrai Drive / serveur |
+| Sélecteur Google intempestif | Le jeton d'accès est mémorisé dans le coffre et réutilisé jusqu'à expiration ; aucun chemin automatique n'appelle `signIn()`. La fenêtre Google ne peut donc plus apparaître lors d'une simple modification. ✅ code |
+| Notification de reprise | Message fixe, **aucun montant**, aucun nom de fichier, aucun identifiant ; envoi conditionné à l'autorisation système réelle. ✅ test |
+| Tâche d'arrière-plan | Travail borné (une passe de sauvegarde), erreurs avalées avec **type seul** dans les journaux, contrainte réseau `connected`, remplacement de la tâche existante (pas d'empilement). ✅ code |
+
+### Ports et surface réseau
+
+- L'application **n'ouvre aucun port en écoute** sur Android : ni socket serveur, ni
+  serveur embarqué permanent.
+- Seul le flux OAuth **ordinateur** ouvre brièvement une boucle locale
+  (`HttpServer.bind(InternetAddress.loopbackIPv4, 0)`) : port éphémère attribué par
+  le système, lié à `127.0.0.1` seulement, refermé (`force: true`) dans un
+  `finally` dès la réponse ou l'expiration. Aucun écoute sur `0.0.0.0`.
+- `android:usesCleartextTraffic="true"` reste nécessaire pour joindre un Home Lab
+  en HTTP sur une IP privée choisie par la personne. Risque résiduel : un trafic
+  HTTP vers un hôte distant serait autorisé par le système. **Amélioration
+  recommandée** (non faite) : `network-security-config` limitant le clair aux
+  plages privées, ou passage obligatoire du Home Lab en HTTPS.
+- `READ_SMS` / `RECEIVE_SMS` restent demandés à la personne et révocables ; rien
+  n'est lu hors du message reçu, et le récepteur est protégé par
+  `android:permission="android.permission.BROADCAST_SMS"` (aucune application
+  tierce ne peut simuler un SMS financier).
+
+### Limites assumées après cette revue
+
+1. La file SMS ne couvre pas le cas « notification effacée **et** application
+   jamais rouverte » : Android n'a alors livré le texte à personne. Une lecture
+   de la boîte de réception (déjà autorisée) serait nécessaire.
+2. La suppression de compte ne peut pas garantir l'effacement distant hors ligne ;
+   elle le signale explicitement.
+3. Les sauvegardes déjà copiées ailleurs par la personne (Drive synchronisé,
+   exports PDF) ne sont pas concernées par la suppression.

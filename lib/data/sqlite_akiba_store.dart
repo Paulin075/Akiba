@@ -730,6 +730,31 @@ class SqliteAkibaStore implements AkibaStore {
         ('orabank', 'Orabank', AccountBrand.orabank),
       ];
 
+  @override
+  Future<void> wipeLocalData() async {
+    // Une seule transaction : une interruption ne doit jamais laisser un
+    // compte sans ses mouvements.
+    _db.execute('BEGIN IMMEDIATE');
+    try {
+      for (final String table in const <String>[
+        'transactions',
+        'budgets',
+        'needs',
+        'debts',
+        'third_parties',
+        'savings_pots',
+        'accounts',
+        'settings',
+      ]) {
+        _db.execute('DELETE FROM $table');
+      }
+      _db.execute('COMMIT');
+    } catch (error) {
+      _db.execute('ROLLBACK');
+      rethrow;
+    }
+  }
+
   int _sum(String sql) {
     final ResultSet rows = _db.select(sql);
     if (rows.isEmpty) return 0;

@@ -140,6 +140,17 @@ class AkibaSettings extends ChangeNotifier {
 
   Future<void> setFlag(String key, bool value) => set(key, value ? '1' : '0');
 
+  /// Oublie toutes les valeurs en mémoire et revient aux défauts.
+  ///
+  /// Utilisé après « Supprimer mon compte » : la table `settings` vient d'être
+  /// effacée, il ne doit pas rester un prénom, un PIN ou un jeton dans l'état
+  /// de session. Aucune écriture ici : la base repart de ses valeurs par
+  /// défaut au prochain chargement.
+  Future<void> resetToDefaults() async {
+    _values.clear();
+    notifyListeners();
+  }
+
   // Apparence -----------------------------------------------------------
 
   /// Thème persistant (Blanc par défaut, Sombre, Bleu, Vert, Jaune Or).

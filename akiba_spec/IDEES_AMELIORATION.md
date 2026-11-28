@@ -567,3 +567,12 @@ Le panneau IA detecte automatiquement le fournisseur lorsqu une seule cle est co
 208. **Révocation d'un jeton à chaud** : relire les jetons sans recréer le conteneur (fichier monté, rechargé à chaque requête).
 209. **Diagnostic par fournisseur** : mémoriser date, modèle, catégorie d'échec et latence du dernier test de chaque fournisseur, sans URL ni secret.
 210. **Modèle recommandé par tâche** : proposer un modèle rapide pour la saisie et un plus capable pour les analyses, sans jamais envoyer de montant en mode masqué.
+
+## 37. Pistes issues de l'Étape 36 — file SMS, compte et sauvegardes
+
+211. **Lecture de la boîte de réception (opt-in)** : quand la permission SMS est accordée, balayer les messages des 7 derniers jours au premier lancement pour retrouver ceux dont la notification **et** l'ouverture de l'application ont été manquées ; déduplication par (expéditeur, date, empreinte du texte) et rien n'est conservé au-delà de la file chiffrée.
+212. **Purge automatique de la file** : au-delà de 7 jours, demander une fois « ces anciens extraits sont-ils encore utiles ? » plutôt que de les oublier silencieusement.
+213. **Validation par lot** : quand plusieurs extraits attendent, proposer « tout ignorer » et « valider les N identiques » pour ne pas imposer N modales après une longue absence.
+214. **Suppression de compte réversible 24 h** : conserver une enveloppe chiffrée locale (sans jetons) pendant 24 h, effacée automatiquement, pour rattraper une suppression faite par erreur.
+215. **Sauvegarde silencieuse — état visible** : afficher dans Profil « dernière sauvegarde silencieuse » et « reprise programmée » pour que la personne sache, sans ouvrir Drive, que la file hors ligne a bien été vidée.
+216. **Journal d'audit local** : conserver les 20 dernières opérations sensibles (suppression de compte, déconnexion Google, changement de code) avec date et type seulement, jamais de montant.

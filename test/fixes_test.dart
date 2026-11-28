@@ -247,8 +247,7 @@ void main() {
                 body: DashboardScreen(
                   store: store,
                   revision: revision,
-                  themeId: AkibaThemeId.blanc,
-                  onThemeChanged: (AkibaThemeId _) {},
+                  pendingSms: ValueNotifier<int>(0),
                 ),
               ),
             ),

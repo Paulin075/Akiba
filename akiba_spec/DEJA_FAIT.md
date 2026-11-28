@@ -1,6 +1,6 @@
 # DEJA_FAIT — Journal AKIBA
 
-Dernière mise à jour : **25/11/2026** · Étapes **1.1 → 1.3** de la Phase 1, puis
+Dernière mise à jour : **28/11/2026** · Étapes **1.1 → 1.3** de la Phase 1, puis
 **Étapes 4 → 11** (saisie rapide, portefeuille, analyses, profil, assistant IA /
 SMS / sauvegardes, onboarding E1→E11, animations, revue complète et
 configuration release, gestion de la clé IA et cascade de modèles, règles
@@ -2126,3 +2126,78 @@ invalide, compatibilité `device-key` et Google) ; `test/home_lab_setup_test.dar
 accidentelle, pas d'un attaquant qui détiendrait le fichier et beaucoup de temps
 de calcul (voir `REVUE_SECURITE.md`). Le parcours réel sur téléphone contre le
 serveur du porteur (configuration, restauration, code oublié) reste à rejouer.
+
+---
+
+## Étape 36 — Module de notification, suppression de compte, sauvegardes silencieuses (28/11/2026)
+
+**Objectif** : rendre le flux SMS réellement robuste (rien ne se perd si la
+notification est effacée), remplacer le bouton d'apparence de l'accueil par le
+module de notification, permettre la modification directe des soldes et la
+suppression complète du compte, et rendre les sauvegardes automatiques
+silencieuses et reprenables hors ligne.
+
+#### Livrables
+
+| Fichier | Rôle |
+| --- | --- |
+| `lib/core/sms/pending_sms_store.dart` | File persistante des extraits SMS non confirmés, dans la table `settings` de la base **chiffrée** : max 20 entrées, déduplication, oubli au-delà de 7 jours, aucune écriture si la base est absente |
+| `lib/features/sms/pending_sms_sheet.dart` | Modale de validation préremplie (sens, montant, date, opérateur), « Valider et enregistrer » / « Ignorer », et `runPendingSmsValidation` qui traite la file une modale à la fois |
+| `lib/features/shell/akiba_shell.dart` | Le SMS détecté entre dans la file avant toute écriture ; la pastille compte les extraits en attente ; **la modale s'ouvre automatiquement à l'entrée dans l'application** si des extraits attendent |
+| `lib/features/dashboard/dashboard_screen.dart` | L'en-tête porte désormais une **icône de notification** avec pastille (plus le bouton d'apparence) ; les comptes apparaissent en tuiles d'action rapide sous les actions rapides, avec leur solde |
+| `lib/core/widgets/quick_action_tile.dart` | Sous-titre optionnel (`caption`) pour afficher le montant d'un compte dans le style des actions rapides |
+| `lib/core/widgets/brand_logo.dart` | `AccountBadge.onAmountTap` : appui direct sur la somme |
+| `lib/features/portfolio/portfolio_screen.dart` | Modification directe du solde par appui sur la somme : l'écart est écrit comme un **ajustement** explicite (catégorie « Ajustement », visible et annulable) |
+| `lib/features/profile/profile_screen.dart` | Bouton **« Supprimer mon compte »** en fin de Profil : confirmation détaillée, suppression Drive + Home Lab, jetons, photo, file SMS, base locale, puis retour à l'onboarding |
+| `lib/data/akiba_store.dart`, `sqlite_akiba_store.dart`, `simulation_store.dart`, `auto_backup.dart` | `wipeLocalData()` : effacement de toutes les tables en **une transaction** (aucun compte orphelin) |
+| `lib/core/state/akiba_settings.dart` | `resetToDefaults()` : l'état de session ne garde ni prénom, ni PIN, ni jeton après suppression |
+| `lib/core/backup/google_drive_backup.dart` | Jeton d'accès **mémorisé dans le coffre** : une sauvegarde déclenchée par une modification réutilise la session sans rouvrir de sélecteur de compte ; `deleteAllBackups()` pour la suppression de compte |
+| `lib/core/backup/backup_service.dart` | `deleteRemote()` : suppression de la sauvegarde Home Lab / serveur maître |
+| `lib/core/backup/auto_backup.dart` | Notification courte **« Sauvegarde effectuée — la connexion est revenue »** quand une sauvegarde en attente réussit enfin |
+| `lib/core/notifications/app_notifications.dart` | `backupRestored()` : message sans montant, jamais envoyé sans autorisation système |
+| `lib/core/notifications/background_reminders.dart` | Tâche WorkManager `akiba.backup.retry` avec contrainte **réseau connecté**, exécutée application fermée : ouvre la base chiffrée, relit les réglages, reprend la sauvegarde |
+| `lib/main.dart` | Reprise de sauvegarde au démarrage **et** à chaque retour au premier plan, puis armement de la tâche réseau |
+| `test/pending_sms_test.dart` | 5 tests : ajout/déduplication/retrait, plafond et expiration, vidage, notification de reprise (message sans montant, respect de l'autorisation) |
+
+#### Décisions et écarts assumés
+
+1. **Le texte du SMS reste chiffré** : la file vit dans `settings`, donc sous
+   SQLCipher ; rien n'est écrit dans un fichier en clair, et aucune donnée
+   n'apparaît dans les journaux.
+2. **Aucune écriture automatique** : le SMS ouvre une modale préremplie ; la
+   ligne n'existe qu'après « Valider ».
+3. **Un extrait traité quitte la file** : valider, ignorer ou abandonner la
+   saisie évite une boucle de relance à chaque ouverture ; l'extrait n'est donc
+   jamais reproposé indéfiniment.
+4. **Le thème n'est plus sur l'accueil** : il reste dans Profil → Apparence
+   (les cinq thèmes et la réduction des animations sont inchangés).
+5. **Modifier un solde = écrire un ajustement** : aucun champ « solde » n'est
+   stocké, la règle « tous les totaux dérivent des mouvements » reste vraie.
+6. **Suppression de compte** : les cibles distantes sont traitées avant
+   l'effacement local (les jetons existent encore à ce moment). Un échec réseau
+   n'empêche pas la suppression locale et est annoncé nommément.
+7. **Sélecteur Google** : la cause probable était la redemande de session à
+   chaque échec de sauvegarde. Le jeton d'accès est maintenant réutilisé tant
+   qu'il est valide ; aucun chemin automatique n'appelle `signIn()`.
+8. **WorkManager** : la reprise n'est programmée que si une sauvegarde est
+   réellement en attente, avec `ExistingWorkPolicy.replace` (pas d'empilement).
+
+#### Vérifications réellement exécutées
+
+| Commande | Résultat |
+| --- | --- |
+| `dart format lib test` | OK |
+| `flutter analyze` | **No issues found!** (0 problème) |
+| `flutter test` | **281 tests, tous passés** (dont 5 nouveaux) |
+| `adb devices` | **Aucun appareil détecté** : tests sur téléphone non exécutés (voir `RESTE_A_FAIRE.md`) |
+
+#### Ce qui n'est **pas** fait (volontairement ou faute d'appareil)
+
+- Aucune exécution graphique : l'en-tête à pastille, la modification de solde,
+  la suppression de compte et la modale SMS n'ont pas été vues à l'écran.
+- Le flux SMS réel (SMS reçu, notification, redémarrage) n'a pas été validé sur
+  un téléphone : la procédure de test est dans `akiba_spec/tester_detection_sms.md`.
+- La tâche WorkManager de reprise n'a pas été observée sur appareil.
+- Lecture directe de la boîte de réception SMS (pour retrouver un SMS dont la
+  notification a été effacée **et** dont l'application n'a jamais été ouverte)
+  reste à faire : elle exigerait une requête native sur l'inbox.

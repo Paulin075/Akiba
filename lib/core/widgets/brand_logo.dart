@@ -133,6 +133,7 @@ class AccountBadge extends StatelessWidget {
     this.amountColor,
     this.size = BrandLogoSize.regular,
     this.onTap,
+    this.onAmountTap,
   });
 
   final AccountBrand brand;
@@ -149,6 +150,9 @@ class AccountBadge extends StatelessWidget {
   final Color? amountColor;
   final BrandLogoSize size;
   final VoidCallback? onTap;
+
+  /// Appui sur la **somme** elle-même (modification directe du solde).
+  final VoidCallback? onAmountTap;
 
   @override
   Widget build(BuildContext context) {
@@ -195,19 +199,62 @@ class AccountBadge extends StatelessWidget {
           // Montant long sur petit écran : il réduit son corps au lieu de
           // pousser la ligne hors de la carte.
           Flexible(
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
-              alignment: Alignment.centerRight,
-              child: Text(
-                amountLabel!,
-                maxLines: 1,
-                style: AkibaTypography.money(
-                  nameSize,
-                  weight: FontWeight.w600,
-                  color: amountColor ?? c.textPrimary,
-                ),
-              ),
-            ),
+            child: onAmountTap == null
+                ? FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerRight,
+                    child: Text(
+                      amountLabel!,
+                      maxLines: 1,
+                      style: AkibaTypography.money(
+                        nameSize,
+                        weight: FontWeight.w600,
+                        color: amountColor ?? c.textPrimary,
+                      ),
+                    ),
+                  )
+                // La somme est cliquable : elle ouvre la modification du solde
+                // (un ajustement explicite, jamais un écrasement silencieux).
+                : Semantics(
+                    button: true,
+                    label: 'Modifier le solde de $displayName',
+                    child: InkWell(
+                      onTap: onAmountTap,
+                      borderRadius: BorderRadius.circular(AkibaRadii.field),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 2,
+                          vertical: 4,
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            Flexible(
+                              child: FittedBox(
+                                fit: BoxFit.scaleDown,
+                                alignment: Alignment.centerRight,
+                                child: Text(
+                                  amountLabel!,
+                                  maxLines: 1,
+                                  style: AkibaTypography.money(
+                                    nameSize,
+                                    weight: FontWeight.w600,
+                                    color: amountColor ?? c.textPrimary,
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 4),
+                            Icon(
+                              Icons.edit_outlined,
+                              size: 14,
+                              color: c.textMuted,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
           ),
         ],
       ],

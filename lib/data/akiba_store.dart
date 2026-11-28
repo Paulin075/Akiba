@@ -120,6 +120,11 @@ abstract interface class AkibaStore {
   /// Crée les quatre comptes par défaut si la base n'en contient aucun.
   Future<void> ensureDefaultAccounts();
 
+  /// Efface **toutes** les données locales (comptes, mouvements, coffres,
+  /// tiers, dettes, budgets, besoins et réglages). Utilisé uniquement par
+  /// « Supprimer mon compte », après confirmation explicite.
+  Future<void> wipeLocalData();
+
   Future<String?> setting(String key);
   Future<int> settingInt(String key, {int fallback = 0});
   Future<void> setSetting(String key, String value);
@@ -251,6 +256,9 @@ class EmptyAkibaStore implements AkibaStore {
 
   @override
   Future<void> ensureDefaultAccounts() async {}
+
+  @override
+  Future<void> wipeLocalData() async {}
 
   @override
   Future<String?> setting(String key) async => null;

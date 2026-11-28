@@ -566,6 +566,33 @@ class BackupService {
     return jsonDecode(await chosen.readAsString()) as Map<String, dynamic>;
   }
 
+  /// Supprime la sauvegarde distante (Home Lab / serveur maître).
+  ///
+  /// Utilisé par « Supprimer mon compte ». Le serveur peut répondre 404 ou
+  /// refuser la méthode DELETE : le résultat est alors `false` et l'appelant
+  /// le signale sans bloquer le nettoyage local.
+  Future<bool> deleteRemote({
+    required String url,
+    required String token,
+  }) async {
+    final Uri uri = _checkedUri(url);
+    final HttpClient client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 12);
+    try {
+      final HttpClientRequest request = await client.deleteUrl(uri);
+      if (token.trim().isNotEmpty) {
+        request.headers.set('Authorization', 'Bearer ${token.trim()}');
+      }
+      final HttpClientResponse response = await request.close().timeout(
+        const Duration(seconds: 20),
+      );
+      await response.drain<void>();
+      return response.statusCode >= 200 && response.statusCode < 300;
+    } finally {
+      client.close(force: true);
+    }
+  }
+
   /// Envoi HTTP vers le Home Lab, avec jeton facultatif.
   Future<String> putRemote({
     required String url,

@@ -1,6 +1,6 @@
 # RESTE_A_FAIRE — Feuille de route AKIBA
 
-Dernière mise à jour : **25/11/2026** · Référence : `Cahier des charges AKIBA.md`
+Dernière mise à jour : **28/11/2026** · Référence : `Cahier des charges AKIBA.md`
 v2.0 + `akiba_animations_notifications_regles..txt`.
 
 Légende : ✅ fait · 🚧 en cours · ⬜ à faire · 🔒 dépend d'une décision ou d'un accès externe.
@@ -689,3 +689,16 @@ Reste ouvert : rendu visuel de la transition et des messages non observé sur ap
 - Tests : `test/savings_plan_test.dart`, `test/backup_code_test.dart`, `test/home_lab_setup_test.dart` ; `flutter analyze` sans issue.
 - Reste a verifier sur appareil : phrase dictee dans l'assistant (carte d'objectif, creation du coffre, date affichee) et parcours reel serveur (code defini, restauration sur un second appareil, code faux puis ecrasement).
 - Reste a faire si voulu : rappel quotidien du versement d'epargne et bouton « verser 100 FCFA » dans la carte ; automatisation d'autres ecrans (budgets, reglages) par l'assistant.
+
+### Etape 36 - Notifications, suppression de compte et sauvegardes silencieuses (28/11/2026)
+
+- Fait : file persistante des SMS non confirmes (`pending_sms_queue` dans la base chiffree, 20 entrees max, 7 jours) : un extrait n'est plus perdu si la notification systeme est effacee.
+- Fait : l'en-tete de l'accueil porte l'icone de notification avec pastille ; la modale de validation s'ouvre automatiquement a l'entree dans l'application. Le changement de theme reste dans Profil → Apparence.
+- Fait : appui sur la somme d'un compte du portefeuille = modification directe du solde, ecrite comme un ajustement explicite.
+- Fait : comptes affiches en tuiles d'action rapide sous les actions rapides de l'accueil (nom + solde masquable).
+- Fait : bouton « Supprimer mon compte » en fin de Profil : confirmation, suppression Drive (`deleteAllBackups`) et Home Lab (`deleteRemote`), jetons, photo, file SMS, base locale (`wipeLocalData`), retour a l'onboarding.
+- Fait : sauvegarde Google silencieuse (jeton d'acces memorise dans le coffre, aucun selecteur de compte pour une modification ordinaire).
+- Fait : notification courte « Sauvegarde effectuee - la connexion est revenue » quand une sauvegarde en attente reussit ; tache WorkManager `akiba.backup.retry` avec contrainte reseau, executable application fermee.
+- Tests : `test/pending_sms_test.dart` ; `flutter analyze` sans issue ; `flutter test` 281 tests verts.
+- Reste a verifier sur appareil (aucun telephone connecte en ADB au 28/11/2026) : SMS reel Flooz / Mixx by Yas / banque, pastille et modale, redemarrage avec extraits en attente, suppression de compte de bout en bout, reprise WorkManager apres coupure reseau.
+- Reste a faire si voulu : lecture de la boite de reception SMS (retrouver un message dont la notification ET l'ouverture de l'app ont ete manquees), et bouton de test SMS en mode release (aujourd'hui visible en mode debug uniquement).

@@ -1,12 +1,15 @@
 import 'dart:io' show Platform;
 
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:local_auth/local_auth.dart';
 import 'package:permission_handler/permission_handler.dart';
 
+import '../../core/backup/backup_service.dart';
 import '../../core/backup/google_drive_backup.dart';
+import '../../core/backup/home_lab_setup.dart';
 import '../../core/format/akiba_currency.dart';
 import '../../core/format/akiba_date.dart';
 import '../../core/profile/avatar_editor.dart';
@@ -19,6 +22,7 @@ import '../../core/report/monthly_report.dart';
 import '../../core/report/report_pdf.dart';
 import '../../core/report/report_scheduler.dart';
 import '../../core/security/pin_vault.dart';
+import '../../core/sms/pending_sms_store.dart';
 import '../../core/state/akiba_data_revision.dart';
 import '../../core/state/akiba_l10n.dart';
 import '../../core/state/akiba_settings.dart';
@@ -37,6 +41,7 @@ import '../assistant/ai_settings_sheet.dart';
 import '../assistant/assistant_sheet.dart';
 import '../backup/backup_center.dart';
 import '../report/report_preview.dart';
+import '../sms/pending_sms_sheet.dart';
 import '../sms/sms_review_sheet.dart';
 
 /// Écran Profil : mosaïque Bento regroupant sécurité, apparence,
@@ -69,6 +74,8 @@ class _ProfileScreenState extends State<ProfileScreen>
     with WidgetsBindingObserver {
   String _notifStatus = '';
   bool _reportBusy = false;
+  bool _deletingAccount = false;
+  int _testSmsIndex = 0;
   late final TextEditingController _reportEmail = TextEditingController(
     text: _s.raw('report_email'),
   );
@@ -461,6 +468,25 @@ class _ProfileScreenState extends State<ProfileScreen>
 
   Future<void> _openSms() async {
     await openSmsReview(
+      context,
+      store: widget.store,
+      revision: widget.revision,
+      masked: MaskedAmounts.of(context),
+    );
+  }
+
+  /// Injecte un SMS de démonstration dans le **vrai** circuit (mode debug).
+  ///
+  /// Le texte passe par la file chiffrée, la pastille de l'accueil et la modale
+  /// de validation exactement comme un SMS reçu : c'est le moyen de tester le
+  /// flux Flooz / Mixx by Yas / banque sans faire un dépôt réel. Aucun montant
+  /// n'est écrit sans confirmation.
+  Future<void> _injectTestSms() async {
+    final String sample = smsTestSamples[_testSmsIndex % smsTestSamples.length];
+    _testSmsIndex++;
+    await PendingSmsStore.add(widget.store, sample);
+    if (!mounted) return;
+    await runPendingSmsValidation(
       context,
       store: widget.store,
       revision: widget.revision,
@@ -1119,6 +1145,15 @@ class _ProfileScreenState extends State<ProfileScreen>
                                   ),
                                   label: const Text('Relire des SMS'),
                                 ),
+                                if (kDebugMode)
+                                  OutlinedButton.icon(
+                                    onPressed: _injectTestSms,
+                                    icon: const Icon(
+                                      Icons.bug_report_outlined,
+                                      size: 18,
+                                    ),
+                                    label: const Text('SMS de test'),
+                                  ),
                                 if (!_s.flag('permission_sms'))
                                   FilledButton.icon(
                                     onPressed: _enableSmsDetection,
@@ -1417,6 +1452,54 @@ class _ProfileScreenState extends State<ProfileScreen>
                           ],
                         ),
                       ),
+                      // Zone sensible : tout en bas du Profil, après le reste.
+                      _tile(
+                        c,
+                        tileWidth * (columns > 1 ? 2 : 1) +
+                            (columns > 1 ? AkibaSpacing.lg : 0),
+                        title: AkibaL10n.tr('account'),
+                        icon: Icons.person_remove_outlined,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: <Widget>[
+                            Text(
+                              'La suppression efface les données de ce '
+                              'téléphone, les sauvegardes Google Drive et '
+                              'Home Lab, puis ramène à l’écran de bienvenue.',
+                              style: AkibaTypography.legend.copyWith(
+                                color: c.textMuted,
+                                height: 1.4,
+                              ),
+                            ),
+                            const SizedBox(height: AkibaSpacing.md),
+                            OutlinedButton.icon(
+                              onPressed: _deletingAccount
+                                  ? null
+                                  : _deleteAccount,
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: c.danger,
+                                side: BorderSide(color: c.danger),
+                                minimumSize: const Size.fromHeight(
+                                  AkibaSizes.touchTarget,
+                                ),
+                              ),
+                              icon: _deletingAccount
+                                  ? const SizedBox(
+                                      width: 16,
+                                      height: 16,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                      ),
+                                    )
+                                  : const Icon(
+                                      Icons.delete_forever_outlined,
+                                      size: 18,
+                                    ),
+                              label: const Text('Supprimer mon compte'),
+                            ),
+                          ],
+                        ),
+                      ),
                     ],
                   ),
                 ],
@@ -1426,6 +1509,128 @@ class _ProfileScreenState extends State<ProfileScreen>
         );
       },
     );
+  }
+
+  /// Suppression complète du compte, après confirmation explicite.
+  ///
+  /// Ordre volontaire : les sauvegardes distantes d'abord (tant que les jetons
+  /// existent), puis les jetons, puis les données locales. Un échec distant
+  /// n'empêche jamais le nettoyage local et est signalé à la fin.
+  Future<void> _deleteAccount() async {
+    final bool? confirmed = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext context) {
+        final AkibaColors c = AkibaColors.of(context);
+        return AlertDialog(
+          backgroundColor: c.surface,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(AkibaRadii.card),
+          ),
+          title: const Text('Supprimer mon compte ?'),
+          content: Text(
+            'Cette action est définitive :\n\n'
+            '• les comptes, mouvements, coffres, tiers, dettes et budgets '
+            'enregistrés sur ce téléphone sont effacés ;\n'
+            '• les sauvegardes AKIBA de votre Google Drive sont supprimées '
+            '(si le compte est connecté) ;\n'
+            '• la sauvegarde du serveur Home Lab est supprimée (si joignable) ;\n'
+            '• les identifiants Google, le jeton du serveur, le PIN et les '
+            'clés d’IA sont oubliés.\n\n'
+            'Vous reviendrez à l’écran de bienvenue. Les relevés déjà éventuellement '
+            'exportés en PDF restent sur l’appareil.',
+            style: AkibaTypography.body.copyWith(
+              color: c.textPrimary,
+              height: 1.45,
+            ),
+          ),
+          actions: <Widget>[
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(false),
+              child: const Text('Annuler'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(context).pop(true),
+              style: FilledButton.styleFrom(
+                backgroundColor: c.danger,
+                foregroundColor: Colors.white,
+              ),
+              child: const Text('Supprimer définitivement'),
+            ),
+          ],
+        );
+      },
+    );
+    if (confirmed != true || !mounted) return;
+
+    setState(() => _deletingAccount = true);
+    final List<String> missed = <String>[];
+    final AkibaStore real = _s.store;
+
+    // 1. Sauvegardes distantes.
+    try {
+      await GoogleDriveService().deleteAllBackups();
+    } catch (_) {
+      missed.add('Google Drive');
+    }
+    final String labUrl = _s.labUrl.trim();
+    if (labUrl.isNotEmpty) {
+      try {
+        final LabTokenStore tokens = const SecureLabTokenStore();
+        final String token = await tokens.read();
+        final bool deleted = await BackupService(
+          real,
+        ).deleteRemote(url: labUrl, token: token);
+        if (!deleted) missed.add('serveur Home Lab');
+      } catch (_) {
+        missed.add('serveur Home Lab');
+      }
+    }
+
+    // 2. Identifiants et jetons.
+    try {
+      await GoogleDriveService().signOut();
+    } catch (_) {
+      // Coffre indisponible : rien de plus à faire.
+    }
+    try {
+      await const SecureLabTokenStore().delete();
+    } catch (_) {
+      // Rien à supprimer.
+    }
+    try {
+      await ProfilePhotoStore().clear();
+    } catch (_) {
+      // Photo absente.
+    }
+
+    // 3. Données locales (file SMS comprise, puis base entière).
+    try {
+      await PendingSmsStore.clear(real);
+      await real.wipeLocalData();
+    } catch (_) {
+      missed.add('données locales');
+    }
+    await _s.resetToDefaults();
+    widget.revision.bump();
+
+    if (!mounted) return;
+    setState(() => _deletingAccount = false);
+    if (missed.isEmpty) {
+      widget.onReplayOnboarding();
+    } else {
+      widget.onReplayOnboarding();
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(
+              'Compte supprimé. Non supprimé : ${missed.join(', ')} '
+              '(hors ligne ou refus du serveur).',
+            ),
+            duration: const Duration(seconds: 6),
+          ),
+        );
+    }
   }
 
   Widget _tile(

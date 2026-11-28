@@ -319,6 +319,8 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
                   subtitle: item.account.brand.label,
                   amountLabel: AkibaMoney.format(item.balance, masked: masked),
                   onTap: () => _editAccount(item),
+                  // Appui sur la somme : modification directe du solde.
+                  onAmountTap: () => _editBalance(item),
                 ),
               ),
             ),
@@ -800,6 +802,101 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
       mode: mode,
       editing: line,
     );
+  }
+
+  /// Modification directe du solde d'un compte.
+  ///
+  /// Aucun solde n'est stocké : l'écart entre l'ancien et le nouveau montant
+  /// est écrit comme un **ajustement explicite** (entrée ou sortie de
+  /// catégorie « Ajustement »), visible dans les mouvements et annulable. Le
+  /// total des comptes reste donc toujours la somme des mouvements.
+  Future<void> _editBalance(AccountBalance item) async {
+    final TextEditingController controller = TextEditingController(
+      text: '${item.balance}',
+    );
+    final int? target = await showDialog<int>(
+      context: context,
+      builder: (BuildContext context) {
+        final AkibaColors c = AkibaColors.of(context);
+        return AlertDialog(
+          backgroundColor: c.surface,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(AkibaRadii.card),
+          ),
+          title: Text('Solde de ${item.account.name}'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              Text(
+                'Saisissez le montant réellement disponible. L’écart sera '
+                'enregistré comme un ajustement.',
+                style: AkibaTypography.legend.copyWith(color: c.textMuted),
+              ),
+              const SizedBox(height: AkibaSpacing.md),
+              TextField(
+                controller: controller,
+                autofocus: true,
+                keyboardType: const TextInputType.numberWithOptions(
+                  signed: true,
+                ),
+                inputFormatters: <TextInputFormatter>[
+                  FilteringTextInputFormatter.allow(RegExp(r'[0-9-]')),
+                ],
+                decoration: InputDecoration(
+                  labelText: 'Montant en ${AkibaMoney.currency}',
+                  helperText:
+                      'Solde actuel : '
+                      '${AkibaMoney.format(item.balance, masked: false)}',
+                ),
+              ),
+            ],
+          ),
+          actions: <Widget>[
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(),
+              child: const Text('Annuler'),
+            ),
+            FilledButton(
+              onPressed: () {
+                final int? value = int.tryParse(controller.text.trim());
+                if (value == null) return;
+                Navigator.of(context).pop(value);
+              },
+              child: const Text('Enregistrer'),
+            ),
+          ],
+        );
+      },
+    );
+    controller.dispose();
+    if (target == null || !mounted) return;
+
+    final int delta = target - item.balance;
+    if (delta == 0) {
+      _toast('Le solde est déjà à ce montant.');
+      return;
+    }
+
+    final DateTime now = DateTime.now();
+    try {
+      await widget.store.saveTransaction(
+        TransactionRecord(
+          id: 'tx-${now.microsecondsSinceEpoch}',
+          accountId: item.account.id,
+          amount: delta,
+          kind: delta > 0 ? TransactionKind.income : TransactionKind.expense,
+          category: 'Ajustement',
+          note: 'Ajustement manuel du solde',
+          occurredAt: now,
+          createdAt: now,
+        ),
+      );
+      widget.revision.bump();
+      _toast('Solde ajusté.');
+    } catch (_) {
+      _toast('Modification impossible. Réessayez.');
+    }
   }
 
   Future<void> _editAccount(AccountBalance? existing) async {

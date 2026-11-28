@@ -10,11 +10,15 @@ class QuickActionTile extends StatelessWidget {
     required this.icon,
     required this.label,
     this.onTap,
+    this.caption,
   });
 
   final IconData icon;
   final String label;
   final VoidCallback? onTap;
+
+  /// Précision optionnelle sous le libellé (montant d'un compte, par exemple).
+  final String? caption;
 
   @override
   Widget build(BuildContext context) {
@@ -58,6 +62,20 @@ class QuickActionTile extends StatelessWidget {
                     color: c.textPrimary,
                   ),
                 ),
+                if (caption != null) ...<Widget>[
+                  const SizedBox(height: 2),
+                  Text(
+                    caption!,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w500,
+                      color: c.textMuted,
+                    ),
+                  ),
+                ],
               ],
             ),
           ),

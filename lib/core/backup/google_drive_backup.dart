@@ -72,6 +72,16 @@ class GoogleDriveService {
   static const String _emailKey = 'akiba_google_email';
   static const String _accountIdKey = 'akiba_google_account_id';
 
+  // Jeton d'accès et date d'expiration mémorisés dans le coffre du système.
+  //
+  // Sans ces deux clés, chaque sauvegarde automatique redemandait une session à
+  // Google Play services, qui ouvrait alors un sélecteur de compte alors que
+  // le compte est déjà configuré. Avec elles, une sauvegarde déclenchée par
+  // une simple modification réutilise le jeton courant : aucune fenêtre ne
+  // s'ouvre.
+  static const String _accessKey = 'akiba_google_access_token';
+  static const String _accessExpiryKey = 'akiba_google_access_expiry';
+
   /// `google_sign_in` ne publie pas de date d'expiration : Google accorde une
   /// heure environ, marge de sécurité déduite.
   static const Duration _androidTokenLife = Duration(minutes: 50);
@@ -305,6 +315,8 @@ class GoogleDriveService {
       await _vault.delete(_refreshKey);
       await _vault.delete(_emailKey);
       await _vault.delete(_accountIdKey);
+      await _vault.delete(_accessKey);
+      await _vault.delete(_accessExpiryKey);
     } catch (_) {
       // Coffre indisponible : la session en mémoire est déjà oubliée.
     }
@@ -435,9 +447,89 @@ class GoogleDriveService {
   Future<GoogleSession> _activeSession() async {
     final GoogleSession? cached = _session;
     if (cached != null && !cached.expired) return cached;
+    // Jeton encore valide dans le coffre : réutilisation **silencieuse**, sans
+    // aucun appel à Google Play services ni sélecteur de compte.
+    final GoogleSession? stored = await _storedSession();
+    if (stored != null) {
+      _session = stored;
+      return stored;
+    }
     final GoogleSession refreshed = await _refresh();
     _session = refreshed;
     return refreshed;
+  }
+
+  /// Relit un jeton d'accès non expiré depuis le coffre, ou `null`.
+  Future<GoogleSession?> _storedSession() async {
+    try {
+      final String? token = await _vault.read(_accessKey);
+      final String? expiry = await _vault.read(_accessExpiryKey);
+      if (token == null || token.isEmpty) return null;
+      final DateTime? at = DateTime.tryParse(expiry ?? '');
+      if (at == null) return null;
+      if (DateTime.now().isAfter(at.subtract(const Duration(minutes: 2)))) {
+        return null;
+      }
+      return GoogleSession(
+        accessToken: token,
+        expiresAt: at,
+        email: await _vault.read(_emailKey) ?? '',
+        accountId: await _vault.read(_accountIdKey) ?? '',
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Mémorise le jeton courant pour les sauvegardes automatiques suivantes.
+  ///
+  /// Un coffre indisponible n'empêche jamais la sauvegarde en cours : seule la
+  /// réutilisation silencieuse est perdue.
+  Future<void> _cacheAccess(GoogleSession session) async {
+    try {
+      await _vault.write(_accessKey, session.accessToken);
+      await _vault.write(
+        _accessExpiryKey,
+        session.expiresAt.toUtc().toIso8601String(),
+      );
+    } catch (_) {
+      // Rien à faire : la prochaine sauvegarde redemandera une session.
+    }
+  }
+
+  /// Supprime **toutes** les sauvegardes de l'espace applicatif Drive.
+  ///
+  /// Utilisé par « Supprimer mon compte ». Renvoie le nombre de fichiers
+  /// réellement supprimés ; une erreur réseau laisse l'appelant poursuivre le
+  /// nettoyage local et le signaler.
+  Future<int> deleteAllBackups() async {
+    final GoogleSession session = await _activeSession();
+    final List<Map<String, dynamic>> files = await _listFiles(session);
+    if (files.isEmpty) return 0;
+    int removed = 0;
+    final HttpClient client = _client();
+    try {
+      for (final Map<String, dynamic> file in files) {
+        final Object? id = file['id'];
+        if (id is! String) continue;
+        final HttpClientRequest request = await client.deleteUrl(
+          Uri.parse('$_driveEndpoint/files/$id'),
+        );
+        request.headers.set('Authorization', 'Bearer ${session.accessToken}');
+        final HttpClientResponse response = await request.close();
+        await response.drain<void>();
+        if (response.statusCode >= 200 && response.statusCode < 300) {
+          removed++;
+        }
+      }
+    } on SocketException {
+      throw const GoogleAuthException(
+        'Google Drive injoignable : vérifiez la connexion internet.',
+      );
+    } finally {
+      client.close(force: true);
+    }
+    return removed;
   }
 
   Future<GoogleSession> _refresh() async {
@@ -475,6 +567,7 @@ class GoogleDriveService {
         profile: GoogleProfile.fromDisplayName(token.displayName),
       );
       _session = session;
+      await _cacheAccess(session);
       return session;
     }
 
@@ -487,12 +580,14 @@ class GoogleDriveService {
             if (GoogleOAuthConfig.clientSecret.isNotEmpty)
               'client_secret': GoogleOAuthConfig.clientSecret,
           });
-      return GoogleSession(
+      final GoogleSession session = GoogleSession(
         accessToken: '${tokens['access_token']}',
         expiresAt: _expiry(tokens),
         email: email,
         accountId: await _vault.read(_accountIdKey) ?? '',
       );
+      await _cacheAccess(session);
+      return session;
     } on GoogleAuthException {
       // Jeton révoqué : on oublie la connexion pour ne pas boucler.
       await signOut();
@@ -527,6 +622,7 @@ class GoogleDriveService {
       profile: GoogleProfile.fromDisplayName(token.displayName),
     );
     _session = session;
+    await _cacheAccess(session);
     return session;
   }
 
@@ -563,6 +659,7 @@ class GoogleDriveService {
       );
     }
     _session = session;
+    await _cacheAccess(session);
     return session;
   }
 

@@ -2,8 +2,12 @@ import 'dart:io' show Platform;
 
 import 'package:flutter/foundation.dart' show debugPrint, kIsWeb;
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:sqlite3/sqlite3.dart';
 import 'package:workmanager/workmanager.dart';
 
+import '../../data/sqlite_akiba_store.dart';
+import '../backup/auto_backup.dart';
+import '../database/akiba_database.dart';
 import '../state/akiba_settings.dart';
 import 'reminder_planner.dart';
 
@@ -16,6 +20,8 @@ const String akibaMealTask = 'akiba.meal.reminders';
 const String akibaMealTaskName = 'Rappels de repas';
 const String akibaExpenseTask = 'akiba.expense.reminders';
 const String akibaExpenseTaskName = 'Rappels de dépenses';
+const String akibaBackupTask = 'akiba.backup.retry';
+const String akibaBackupTaskName = 'Sauvegarde AKIBA (reprise réseau)';
 bool _workmanagerInitialized = false;
 
 /// Empreinte des réglages déjà enregistrés auprès du système, pour ne pas
@@ -25,6 +31,9 @@ String? _scheduledSignature;
 @pragma('vm:entry-point')
 void akibaCallbackDispatcher() {
   Workmanager().executeTask((String task, Map<String, dynamic>? input) async {
+    // Reprise de sauvegarde : la tâche réseau reprend le travail laissé en
+    // attente quand l'application n'était plus au premier plan.
+    if (task == akibaBackupTask) return runBackupRetryTask();
     try {
       if (input?['enabled'] != true) return true;
       final DateTime now = DateTime.now();
@@ -71,6 +80,45 @@ void akibaCallbackDispatcher() {
       return true;
     }
   });
+}
+
+/// Reprise de sauvegarde en arrière-plan (appelée par WorkManager).
+///
+/// Ouvre la base chiffrée dans l'isolate d'arrière-plan, relit les réglages,
+/// puis laisse `AutoBackupCoordinator` retenter les canaux configurés. Une
+/// connexion retrouvée permet donc une sauvegarde **sans** rouvrir l'appli,
+/// et la notification de confirmation part depuis le même code.
+///
+/// Toute erreur est silencieuse : une tâche d'arrière-plan ne doit jamais
+/// laisser une notification d'échec technique à la personne.
+@pragma('vm:entry-point')
+Future<bool> runBackupRetryTask() async {
+  AutoBackupCoordinator? coordinator;
+  try {
+    final Database database = await AkibaDatabase.open();
+    final SqliteAkibaStore store = SqliteAkibaStore(database);
+    final AkibaSettings settings = AkibaSettings(store);
+    await settings.load();
+    coordinator = AutoBackupCoordinator(
+      store: store,
+      settings: settings,
+      retryInterval: null,
+    );
+    if (coordinator.configured) {
+      await coordinator.flush();
+    }
+    return true;
+  } catch (error) {
+    debugPrint('AKIBA sauvegarde arrière-plan (${error.runtimeType}).');
+    return true;
+  } finally {
+    coordinator?.dispose();
+    try {
+      AkibaDatabase.close();
+    } catch (_) {
+      // Base déjà fermée.
+    }
+  }
 }
 
 /// Message de repas correspondant à l'heure, ou `null` hors plage.
@@ -163,6 +211,36 @@ abstract final class BackgroundReminders {
     } catch (error) {
       _scheduledSignature = null;
       debugPrint('AKIBA planification arrière-plan (${error.runtimeType}).');
+      return false;
+    }
+  }
+
+  /// Programme (ou annule) la reprise de sauvegarde en arrière-plan.
+  ///
+  /// La contrainte réseau `connected` est ce qui rend la reprise fiable :
+  /// WorkManager ne lance la tâche que lorsque la connexion est revenue, même
+  /// longtemps après la coupure et application fermée.
+  static Future<bool> scheduleBackupRetry({required bool pending}) async {
+    if (kIsWeb || !Platform.isAndroid) return false;
+    try {
+      if (!_workmanagerInitialized) {
+        await Workmanager().initialize(akibaCallbackDispatcher);
+        _workmanagerInitialized = true;
+      }
+      if (!pending) {
+        await Workmanager().cancelByUniqueName(akibaBackupTask);
+        return false;
+      }
+      await Workmanager().registerOneOffTask(
+        akibaBackupTask,
+        akibaBackupTaskName,
+        constraints: Constraints(networkType: NetworkType.connected),
+        existingWorkPolicy: ExistingWorkPolicy.replace,
+        inputData: const <String, dynamic>{'enabled': true},
+      );
+      return true;
+    } catch (error) {
+      debugPrint('AKIBA reprise réseau (${error.runtimeType}).');
       return false;
     }
   }

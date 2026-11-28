@@ -3,9 +3,9 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../core/report/report_scheduler.dart';
+import '../../core/sms/pending_sms_store.dart';
 import '../../core/sms/sms_bridge.dart';
 import '../../core/sms/sms_entry_intent.dart';
-import '../../core/sms/sms_parser.dart';
 import '../../core/state/akiba_data_revision.dart';
 import '../../core/state/akiba_l10n.dart';
 import '../../core/state/akiba_settings.dart';
@@ -22,6 +22,7 @@ import '../dashboard/dashboard_screen.dart';
 import '../portfolio/portfolio_screen.dart';
 import '../profile/profile_screen.dart';
 import '../quick_entry/quick_entry.dart';
+import '../sms/pending_sms_sheet.dart';
 
 /// Coquille de navigation AKIBA.
 ///
@@ -55,6 +56,9 @@ class _AkibaShellState extends State<AkibaShell> {
   final ValueNotifier<int> _portfolioSegment = ValueNotifier<int>(0);
   final AkibaDataRevision _revision = AkibaDataRevision();
 
+  /// Nombre d'extraits SMS encore à confirmer (pastille de l'accueil).
+  final ValueNotifier<int> _pendingSms = ValueNotifier<int>(0);
+
   StreamSubscription<String>? _smsSubscription;
   bool _openingSms = false;
 
@@ -65,6 +69,10 @@ class _AkibaShellState extends State<AkibaShell> {
     // l'Intent de la notification, on le relit après la première image.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _consumePendingSms();
+      // Extractions SMS non confirmées d'une session précédente : la modale
+      // de validation s'ouvre automatiquement à l'entrée dans l'application,
+      // même si la notification système a été effacée.
+      _resumePendingSms();
       // Rapport de fin de mois : premier lancement du mois suivant, en local.
       ReportScheduler.maybeGenerate(
         store: widget.store,
@@ -80,6 +88,7 @@ class _AkibaShellState extends State<AkibaShell> {
     _smsSubscription?.cancel();
     _masked.dispose();
     _portfolioSegment.dispose();
+    _pendingSms.dispose();
     _revision.dispose();
     super.dispose();
   }
@@ -90,26 +99,36 @@ class _AkibaShellState extends State<AkibaShell> {
     await _onSms(body);
   }
 
-  /// Ouvre la saisie préremplie depuis un SMS. Aucune écriture ici : la
-  /// personne doit encore confirmer dans la fiche.
+  /// Relit la file persistée et met à jour la pastille.
+  Future<List<PendingSms>> _refreshPendingSms() async {
+    final List<PendingSms> queue = await PendingSmsStore.load(widget.store);
+    _pendingSms.value = queue.length;
+    return queue;
+  }
+
+  /// Ouvre le module de notification, une modale par extrait en attente.
+  Future<void> _resumePendingSms() async {
+    if (!mounted) return;
+    await _refreshPendingSms();
+    if (!mounted) return;
+    final int remaining = await runPendingSmsValidation(
+      context,
+      store: widget.store,
+      revision: _revision,
+      masked: _masked.value,
+    );
+    _pendingSms.value = remaining;
+  }
+
+  /// Enregistre le SMS détecté dans la file chiffrée, puis propose la
+  /// validation. Aucune écriture comptable ici : la personne confirme.
   Future<void> _onSms(String body) async {
     if (!mounted || _openingSms) return;
     if (!SmsDetector.isFinancialSms(body)) return;
-    final SmsDraft? draft = SmsParser.parseOne(body);
-    if (draft == null) return;
-    final SmsEntryIntent? intent = SmsEntryIntent.fromDraft(draft);
-    if (intent == null) return;
     _openingSms = true;
     try {
-      await openQuickEntry(
-        context,
-        store: widget.store,
-        revision: _revision,
-        mode: intent.isNeutral
-            ? QuickEntryMode.thirdParty
-            : (intent.income ? QuickEntryMode.income : QuickEntryMode.expense),
-        prefill: intent,
-      );
+      await PendingSmsStore.add(widget.store, body);
+      await _resumePendingSms();
     } finally {
       _openingSms = false;
     }
@@ -160,9 +179,10 @@ class _AkibaShellState extends State<AkibaShell> {
                           DashboardScreen(
                             store: widget.store,
                             revision: _revision,
-                            themeId: widget.settings.themeId,
-                            onThemeChanged: widget.settings.setThemeId,
+                            pendingSms: _pendingSms,
+                            onOpenNotifications: _resumePendingSms,
                             onSeeAllMovements: () => setState(() => _index = 2),
+                            onOpenAccounts: () => setState(() => _index = 2),
                             onOpenSavings: _openSavings,
                             onOpenAssistant: _openAssistant,
                           ),

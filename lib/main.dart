@@ -11,6 +11,7 @@ import 'core/backup/home_lab_setup.dart';
 import 'core/config/google_oauth_config.dart';
 import 'core/database/akiba_database.dart';
 import 'core/format/akiba_date.dart';
+import 'core/notifications/background_reminders.dart';
 import 'core/notifications/reminder_scheduler.dart';
 import 'core/format/akiba_money.dart';
 import 'core/profile/profile_photo.dart';
@@ -92,12 +93,20 @@ Future<void> main() async {
     unawaited(ReminderScheduler.reprogram(settings, store: store));
     // Sauvegarde automatique Home Lab : silencieuse, jamais bloquante.
     unawaited(runLabAutoBackupOnStartup(store, settings));
-    // Une sauvegarde interrompue hors ligne est reprise dès le démarrage.
-    unawaited(autoBackup.retryIfPending());
+    // Une sauvegarde interrompue hors ligne est reprise dès le démarrage, et
+    // la reprise réseau WorkManager est armée si elle échoue encore.
+    unawaited(_resumeBackup(autoBackup));
     BrandImages.warmUp();
     // Son court prêt avant le premier versement d'épargne.
     unawaited(CauriSound.preload());
   });
+}
+
+/// Reprend une sauvegarde en attente puis arme la reprise réseau de
+/// WorkManager, qui s'exécute même application fermée.
+Future<void> _resumeBackup(AutoBackupCoordinator autoBackup) async {
+  await autoBackup.retryIfPending();
+  await BackgroundReminders.scheduleBackupRetry(pending: autoBackup.pending);
 }
 
 /// Racine AKIBA : thème clair par défaut, onboarding E1→E11 au premier
@@ -147,7 +156,7 @@ class _AkibaAppState extends State<AkibaApp> with WidgetsBindingObserver {
     // attente est retentée sans attendre le minuteur.
     if (state == AppLifecycleState.resumed) {
       final AutoBackupCoordinator? auto = widget.autoBackup;
-      if (auto != null) unawaited(auto.retryIfPending());
+      if (auto != null) unawaited(_resumeBackup(auto));
     }
     // Fermeture propre : checkpoint WAL puis close, sans bloquer l'UI.
     if (state == AppLifecycleState.detached) AkibaDatabase.close();

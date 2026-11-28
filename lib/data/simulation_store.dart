@@ -825,6 +825,12 @@ class SimulationAkibaStore implements AkibaStore {
   }
 
   @override
+  Future<void> wipeLocalData() async {
+    // Le mode simulation ne touche jamais la base réelle : vider ce magasin
+    // n'aurait aucun sens. La suppression de compte passe par la base réelle.
+  }
+
+  @override
   Future<String?> setting(String key) async => _settings[key];
 
   @override

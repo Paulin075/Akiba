@@ -10,6 +10,7 @@ import 'local_notifications.dart';
 /// - l'échec d'affichage est silencieux (l'application n'est jamais bloquée).
 abstract final class AppNotifications {
   static const int welcomeId = 900;
+  static const int backupId = 901;
 
   /// Point d'injection utilisé par les tests pour vérifier le déclenchement
   /// sans greffon natif. En production il reste `null`.
@@ -39,6 +40,35 @@ abstract final class AppNotifications {
         : 'Bienvenue, $greeting ! Votre espace est prêt. Touchez le cochon '
               'pour enregistrer votre première ligne ; vos chiffres restent '
               'privés et chiffrés.';
+  }
+
+  /// Message court confirmant que la sauvegarde en attente a été faite.
+  ///
+  /// Aucun montant, aucun nom de fichier : uniquement le fait que la
+  /// connexion est revenue et que les données sont sauvegardées.
+  static String backupTitle(String language) =>
+      language == 'en' ? 'Backup complete' : 'Sauvegarde effectuée';
+
+  static String backupBody(String language) => language == 'en'
+      ? 'The connection is back: your data has just been backed up.'
+      : 'La connexion est revenue : vos données viennent d’être sauvegardées.';
+
+  /// Notification de reprise après une coupure réseau.
+  static Future<bool> backupRestored(AkibaSettings settings) async {
+    final String title = backupTitle(settings.language);
+    final String body = backupBody(settings.language);
+    final Future<bool> Function(String title, String body)? override =
+        senderOverride;
+    if (override != null) {
+      final bool granted =
+          await (permissionCheckOverride?.call() ??
+              LocalNotifications.permissionGranted());
+      if (!granted) return false;
+      return override(title, body);
+    }
+    if (!LocalNotifications.supported) return false;
+    if (!await LocalNotifications.permissionGranted()) return false;
+    return LocalNotifications.show(id: backupId, title: title, body: body);
   }
 
   /// Envoie la bienvenue si la personne a autorisé les notifications.

@@ -9,6 +9,7 @@ import '../../data/models/need.dart';
 import '../../data/models/savings_pot.dart';
 import '../../data/models/third_party.dart';
 import '../../data/models/transaction_record.dart';
+import '../notifications/app_notifications.dart';
 import '../state/akiba_settings.dart';
 import 'backup_service.dart';
 import 'google_account.dart';
@@ -104,6 +105,9 @@ class AutoBackupCoordinator {
       return const AutoBackupResult();
     }
     _running = true;
+    // Une sauvegarde qui était en attente et qui réussit maintenant mérite une
+    // confirmation courte : c'est le retour de la connexion qui l'a permise.
+    final bool wasPending = pending;
     try {
       final List<AutoBackupChannel> targets = <AutoBackupChannel>[
         if (hasGoogleDrive) AutoBackupChannel.googleDrive,
@@ -170,6 +174,9 @@ class AutoBackupCoordinator {
       }
       if (failed.isEmpty) {
         await _clearPending();
+        if (wasPending && succeeded.isNotEmpty) {
+          await AppNotifications.backupRestored(settings);
+        }
       } else {
         await _markPending();
       }
@@ -393,6 +400,9 @@ class AutoBackupStore implements AkibaStore {
     await _inner.ensureDefaultAccounts();
     _changed();
   }
+
+  @override
+  Future<void> wipeLocalData() => _inner.wipeLocalData();
 
   @override
   Future<String?> setting(String key) => _inner.setting(key);

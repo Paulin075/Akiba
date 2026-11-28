@@ -9,13 +9,14 @@ import '../../core/state/akiba_l10n.dart';
 import '../../core/state/akiba_settings.dart';
 import '../../core/state/masked_amounts.dart';
 import '../../core/theme/akiba_colors.dart';
-import '../../core/theme/akiba_theme.dart';
 import '../../core/theme/akiba_tokens.dart';
 import '../../core/theme/akiba_typography.dart';
 import '../../core/widgets/ai_insight_card.dart';
 import '../../core/widgets/akiba_surface_card.dart';
 import '../../core/widgets/balance_card.dart';
+import '../../core/widgets/brand_logo.dart';
 import '../../core/widgets/icon_circle_button.dart';
+import '../../data/models/account.dart';
 import '../../core/widgets/profile_avatar.dart';
 import '../../core/widgets/quick_action_tile.dart';
 import '../../core/widgets/triangle_fringe.dart';
@@ -35,18 +36,26 @@ class DashboardScreen extends StatefulWidget {
     super.key,
     required this.store,
     required this.revision,
-    required this.themeId,
-    required this.onThemeChanged,
+    required this.pendingSms,
+    this.onOpenNotifications,
     this.onSeeAllMovements,
+    this.onOpenAccounts,
     this.onOpenSavings,
     this.onOpenAssistant,
   });
 
   final AkibaStore store;
   final AkibaDataRevision revision;
-  final AkibaThemeId themeId;
-  final ValueChanged<AkibaThemeId> onThemeChanged;
+
+  /// Nombre d'extraits SMS encore à confirmer (pastille de l'en-tête).
+  final ValueNotifier<int> pendingSms;
+
+  /// Ouvre le module de notification (validation des SMS détectés).
+  final VoidCallback? onOpenNotifications;
   final VoidCallback? onSeeAllMovements;
+
+  /// Ouvre l'onglet Comptes du portefeuille.
+  final VoidCallback? onOpenAccounts;
 
   /// Ouvre l'onglet Épargne du portefeuille (coffres déjà opérationnels).
   final VoidCallback? onOpenSavings;
@@ -207,13 +216,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
     }
   }
 
-  /// Bascule vers le thème suivant : Blanc → Sombre → Bleu → Vert → Or → Blanc.
-  void _cycleTheme() {
-    final List<AkibaThemeId> all = AkibaThemeId.values;
-    widget.onThemeChanged(all[(all.indexOf(widget.themeId) + 1) % all.length]);
-  }
-
-  String get _themeLabel => widget.themeId.label;
+  // Le changement d'apparence vit désormais dans **Paramètres → Apparence** :
+  // l'en-tête de l'accueil porte le module de notification.
 
   @override
   Widget build(BuildContext context) {
@@ -236,11 +240,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
               final Widget header = _Header(
                 masked: masked,
                 onToggleMasked: () => MaskedAmounts.toggle(context),
-                themeTooltip: AkibaL10n.tr(
-                  'appearance_tooltip',
-                  <String, String>{'theme': _themeLabel},
-                ),
-                onCycleTheme: _cycleTheme,
+                pendingSms: widget.pendingSms,
+                onOpenNotifications:
+                    widget.onOpenNotifications ??
+                    () =>
+                        _info('Aucun extrait SMS en attente de confirmation.'),
               );
 
               if (data == null) {
@@ -278,6 +282,16 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         'portefeuille.',
                       ),
                 ),
+                if (data.accounts.isNotEmpty)
+                  _AccountsStrip(
+                    accounts: data.accounts,
+                    masked: masked,
+                    onOpen:
+                        widget.onOpenAccounts ??
+                        () => _info(
+                          'Vos comptes sont dans l’onglet Portefeuille.',
+                        ),
+                  ),
               ];
 
               final List<Widget> side = <Widget>[
@@ -428,14 +442,14 @@ class _Header extends StatelessWidget {
   const _Header({
     required this.masked,
     required this.onToggleMasked,
-    required this.themeTooltip,
-    required this.onCycleTheme,
+    required this.pendingSms,
+    required this.onOpenNotifications,
   });
 
   final bool masked;
   final VoidCallback onToggleMasked;
-  final String themeTooltip;
-  final VoidCallback onCycleTheme;
+  final ValueNotifier<int> pendingSms;
+  final VoidCallback onOpenNotifications;
 
   @override
   Widget build(BuildContext context) {
@@ -486,10 +500,118 @@ class _Header extends StatelessWidget {
           onTap: onToggleMasked,
         ),
         const SizedBox(width: AkibaSpacing.sm),
-        IconCircleButton(
-          icon: Icons.palette_outlined,
-          tooltip: themeTooltip,
-          onTap: onCycleTheme,
+        _NotificationButton(pending: pendingSms, onTap: onOpenNotifications),
+      ],
+    );
+  }
+}
+
+/// Icône de notification de l'accueil, avec pastille des extraits SMS non
+/// confirmés. Remplace l'ancien bouton d'apparence, désormais dans Paramètres.
+class _NotificationButton extends StatelessWidget {
+  const _NotificationButton({required this.pending, required this.onTap});
+
+  final ValueNotifier<int> pending;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final AkibaColors c = AkibaColors.of(context);
+    return ValueListenableBuilder<int>(
+      valueListenable: pending,
+      builder: (BuildContext context, int count, Widget? _) {
+        return Semantics(
+          button: true,
+          label: count == 0
+              ? 'Notifications'
+              : '$count extraits SMS à confirmer',
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: <Widget>[
+              IconCircleButton(
+                icon: count == 0
+                    ? Icons.notifications_none_rounded
+                    : Icons.notifications_active_rounded,
+                tooltip: count == 0 ? 'Notifications' : '$count à confirmer',
+                onTap: onTap,
+              ),
+              if (count > 0)
+                Positioned(
+                  right: 2,
+                  top: 2,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 5),
+                    constraints: const BoxConstraints(minWidth: 18),
+                    height: 18,
+                    decoration: BoxDecoration(
+                      color: c.danger,
+                      borderRadius: BorderRadius.circular(AkibaRadii.pill),
+                    ),
+                    alignment: Alignment.center,
+                    child: Text(
+                      count > 9 ? '9+' : '$count',
+                      style: const TextStyle(
+                        fontSize: 10,
+                        fontWeight: FontWeight.w700,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// Comptes du portefeuille, dans le style des actions rapides, juste sous
+/// elles : un appui ouvre l'onglet Comptes.
+class _AccountsStrip extends StatelessWidget {
+  const _AccountsStrip({
+    required this.accounts,
+    required this.masked,
+    required this.onOpen,
+  });
+
+  final List<AccountBalance> accounts;
+  final bool masked;
+  final VoidCallback onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    final AkibaColors c = AkibaColors.of(context);
+    final List<AccountBalance> shown = accounts.take(4).toList(growable: false);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        Row(
+          children: <Widget>[
+            Expanded(child: _SectionHeader(title: 'Mes comptes')),
+            TextButton(
+              onPressed: onOpen,
+              style: TextButton.styleFrom(foregroundColor: c.terracottaDeep),
+              child: const Text('Gérer'),
+            ),
+          ],
+        ),
+        const SizedBox(height: AkibaSpacing.xs),
+        Row(
+          children: <Widget>[
+            for (int i = 0; i < shown.length; i++) ...<Widget>[
+              if (i > 0) const SizedBox(width: AkibaSpacing.sm),
+              Expanded(
+                child: QuickActionTile(
+                  icon: shown[i].account.brand.fallbackIcon,
+                  label: shown[i].account.name,
+                  onTap: onOpen,
+                  caption: AkibaMoney.format(shown[i].balance, masked: masked),
+                ),
+              ),
+            ],
+          ],
         ),
       ],
     );
