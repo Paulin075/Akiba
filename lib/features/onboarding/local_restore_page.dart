@@ -207,14 +207,19 @@ class _LocalRestorePageState extends State<LocalRestorePage> {
           _status = error.message;
         });
       }
-    } catch (_) {
+    } catch (error) {
+      // Les pannes réseau sont déjà traduites en `BackupException` : ici
+      // l'échec vient de l'écriture locale (base chiffrée). Blâmer le serveur
+      // envoyait l'utilisateur vérifier son Wi-Fi pour rien.
+      debugPrint('AKIBA : restauration impossible (${error.runtimeType}).');
       if (mounted) {
         setState(() {
           _busy = false;
           _error = true;
           _status =
-              'Serveur injoignable ou sauvegarde illisible. Vérifiez '
-              'l’adresse, le Wi-Fi et le jeton, puis réessayez.';
+              'Restauration impossible (${error.runtimeType}) : les données '
+              'n’ont pas pu être écrites sur cet appareil. La sauvegarde du '
+              'serveur reste intacte ; réessayez.';
         });
       }
     }

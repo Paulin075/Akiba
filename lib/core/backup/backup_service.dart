@@ -452,6 +452,35 @@ class BackupService {
     int accounts = 0;
     int transactions = 0;
 
+    // Ordre imposé par les clés étrangères (`PRAGMA foreign_keys = ON`) : un
+    // mouvement référence un compte, un tiers, un autre compte et un coffre.
+    // Les parents d'abord ; les insérer après les mouvements faisait échouer
+    // toute restauration sur une installation neuve (application réinstallée)
+    // avec une SqliteException « FOREIGN KEY constraint failed ».
+    final Set<String> knownPots = (await _store.savingsPots())
+        .map((SavingsPot pot) => pot.id)
+        .toSet();
+    for (final Object? row
+        in (payload['savingsPots'] as List<dynamic>? ?? [])) {
+      final SavingsPot pot = SavingsPot.fromRow(
+        Map<String, Object?>.from(row! as Map),
+      );
+      await _store.saveSavingsPot(pot);
+      knownPots.add(pot.id);
+    }
+
+    final Set<String> knownParties = (await _store.thirdParties())
+        .map((ThirdParty party) => party.id)
+        .toSet();
+    for (final Object? row
+        in (payload['thirdParties'] as List<dynamic>? ?? [])) {
+      final ThirdParty party = ThirdParty.fromRow(
+        Map<String, Object?>.from(row! as Map),
+      );
+      await _store.saveThirdParty(party);
+      knownParties.add(party.id);
+    }
+
     final Set<String> knownAccounts = (await _store.accounts())
         .map((Account a) => a.id)
         .toSet();
@@ -465,32 +494,6 @@ class BackupService {
       }
     }
 
-    final Set<String> knownTransactions = (await _store.transactions(
-      limit: 100000,
-    )).map((TransactionRecord t) => t.id).toSet();
-    for (final Object? row
-        in (payload['transactions'] as List<dynamic>? ?? [])) {
-      final TransactionRecord record = TransactionRecord.fromRow(
-        Map<String, Object?>.from(row! as Map),
-      );
-      if (knownTransactions.add(record.id)) {
-        await _store.saveTransaction(record);
-        transactions++;
-      }
-    }
-
-    for (final Object? row
-        in (payload['savingsPots'] as List<dynamic>? ?? [])) {
-      await _store.saveSavingsPot(
-        SavingsPot.fromRow(Map<String, Object?>.from(row! as Map)),
-      );
-    }
-    for (final Object? row
-        in (payload['thirdParties'] as List<dynamic>? ?? [])) {
-      await _store.saveThirdParty(
-        ThirdParty.fromRow(Map<String, Object?>.from(row! as Map)),
-      );
-    }
     for (final Object? row in (payload['debts'] as List<dynamic>? ?? [])) {
       await _store.saveDebt(
         Debt.fromRow(Map<String, Object?>.from(row! as Map)),
@@ -505,6 +508,45 @@ class BackupService {
       await _store.saveNeed(
         Need.fromRow(Map<String, Object?>.from(row! as Map)),
       );
+    }
+
+    // Mouvements en dernier, une fois tous leurs parents présents. Un lien
+    // vers un parent absent (sauvegarde incomplète, compte archivé) est
+    // ignoré plutôt que de bloquer toute la restauration sur une contrainte
+    // SQLite.
+    final Set<String> knownTransactions = (await _store.transactions(
+      limit: 100000,
+    )).map((TransactionRecord t) => t.id).toSet();
+    for (final Object? row
+        in (payload['transactions'] as List<dynamic>? ?? [])) {
+      final TransactionRecord record = TransactionRecord.fromRow(
+        Map<String, Object?>.from(row! as Map),
+      );
+      if (!knownAccounts.contains(record.accountId)) continue;
+      if (!knownTransactions.add(record.id)) continue;
+      await _store.saveTransaction(
+        TransactionRecord(
+          id: record.id,
+          accountId: record.accountId,
+          amount: record.amount,
+          kind: record.kind,
+          category: record.category,
+          note: record.note,
+          isNeutral: record.isNeutral,
+          occurredAt: record.occurredAt,
+          createdAt: record.createdAt,
+          thirdPartyId: knownParties.contains(record.thirdPartyId)
+              ? record.thirdPartyId
+              : null,
+          transferAccountId: knownAccounts.contains(record.transferAccountId)
+              ? record.transferAccountId
+              : null,
+          savingsPotId: knownPots.contains(record.savingsPotId)
+              ? record.savingsPotId
+              : null,
+        ),
+      );
+      transactions++;
     }
 
     final Object? settings = payload['settings'];

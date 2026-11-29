@@ -2285,3 +2285,33 @@ d'une veille expirée).
 **Accueil — « Mes comptes » resserré** : seuls **Flooz**, **Mixx by Yas** puis
 **Liquide** sont affichés, dans cet ordre (la banque reste dans l'onglet
 Comptes).
+
+## Étape 39 — Restauration réparée (contrainte SQLite) et serveur Home Lab retrouvé
+
+**Cause du « Restauration impossible (SqliteException) »** : `BackupService.restore`
+insérait les **mouvements avant les coffres et les tiers** qu'ils référencent,
+alors que la base ouvre avec `PRAGMA foreign_keys = ON`. Sur une installation
+neuve (application désinstallée puis réinstallée) le premier mouvement rattaché
+à un coffre ou à un tiers échouait donc sur
+`SqliteException(787): FOREIGN KEY constraint failed`, et rien n'était restauré.
+
+**Correction** : ordre parents → enfants (coffres, tiers, comptes, dettes,
+budgets, besoins, puis mouvements) et liens vers un parent absent ignorés au
+lieu de bloquer toute la restauration. L'écran de restauration de l'onboarding
+n'affiche plus « Serveur injoignable ou sauvegarde illisible » quand l'échec
+vient en réalité de l'écriture locale : il nomme la cause et précise que la
+sauvegarde du serveur est intacte. Test de régression :
+`test/restore_foreign_keys_test.dart` (base chiffrée neuve, coffre + tiers +
+mouvements liés).
+
+**Vérifié sur le téléphone** (SM-G781V) : la sauvegarde Drive du 29/11/2026
+(4 comptes, 12 mouvements) se restaure → « Restauration terminée : 12 mouvements
+et 0 comptes ajoutés » (les comptes par défaut portent déjà les mêmes
+identifiants, aucune duplication).
+
+**Home Lab injoignable** : l'adresse `192.168.1.80:8080` ne répond plus à aucun
+appel (ni depuis le PC, ni dans la documentation) ; le serveur répond en fait
+sur **192.168.1.99:8080** (`GET /ping` → `{"status":"ok"}`). L'adresse a changé
+(DHCP) : à corriger dans AKIBA, et à réserver côté box pour qu'elle ne bouge
+plus. Attention : le port **8080 du PC de développement est déjà pris par
+Apache (EnterpriseDB)** — y installer le serveur AKIBA répondrait 404.
