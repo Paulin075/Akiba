@@ -1,6 +1,5 @@
 import 'dart:io' show Platform;
 
-import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
@@ -41,7 +40,6 @@ import '../assistant/ai_settings_sheet.dart';
 import '../assistant/assistant_sheet.dart';
 import '../backup/backup_center.dart';
 import '../report/report_preview.dart';
-import '../sms/pending_sms_sheet.dart';
 import '../sms/sms_review_sheet.dart';
 
 /// Écran Profil : mosaïque Bento regroupant sécurité, apparence,
@@ -75,7 +73,6 @@ class _ProfileScreenState extends State<ProfileScreen>
   String _notifStatus = '';
   bool _reportBusy = false;
   bool _deletingAccount = false;
-  int _testSmsIndex = 0;
   late final TextEditingController _reportEmail = TextEditingController(
     text: _s.raw('report_email'),
   );
@@ -468,25 +465,6 @@ class _ProfileScreenState extends State<ProfileScreen>
 
   Future<void> _openSms() async {
     await openSmsReview(
-      context,
-      store: widget.store,
-      revision: widget.revision,
-      masked: MaskedAmounts.of(context),
-    );
-  }
-
-  /// Injecte un SMS de démonstration dans le **vrai** circuit (mode debug).
-  ///
-  /// Le texte passe par la file chiffrée, la pastille de l'accueil et la modale
-  /// de validation exactement comme un SMS reçu : c'est le moyen de tester le
-  /// flux Flooz / Mixx by Yas / banque sans faire un dépôt réel. Aucun montant
-  /// n'est écrit sans confirmation.
-  Future<void> _injectTestSms() async {
-    final String sample = smsTestSamples[_testSmsIndex % smsTestSamples.length];
-    _testSmsIndex++;
-    await PendingSmsStore.add(widget.store, sample);
-    if (!mounted) return;
-    await runPendingSmsValidation(
       context,
       store: widget.store,
       revision: widget.revision,
@@ -1145,15 +1123,6 @@ class _ProfileScreenState extends State<ProfileScreen>
                                   ),
                                   label: const Text('Relire des SMS'),
                                 ),
-                                if (kDebugMode)
-                                  OutlinedButton.icon(
-                                    onPressed: _injectTestSms,
-                                    icon: const Icon(
-                                      Icons.bug_report_outlined,
-                                      size: 18,
-                                    ),
-                                    label: const Text('SMS de test'),
-                                  ),
                                 if (!_s.flag('permission_sms'))
                                   FilledButton.icon(
                                     onPressed: _enableSmsDetection,

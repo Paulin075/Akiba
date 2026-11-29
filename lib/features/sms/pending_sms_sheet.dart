@@ -54,18 +54,6 @@ class SmsSuggestion {
   }
 }
 
-/// SMS de démonstration utilisés en mode debug par « Ajouter un SMS de test
-/// » : ils traversent exactement le même chemin qu'un vrai SMS (analyse,
-/// file chiffrée, pastille, modale de validation), sans attendre un dépôt réel.
-const List<String> smsTestSamples = <String>[
-  'Flooz : Vous avez recu 25000 FCFA de la part de KOFFI AMEGAN. '
-      'Reference FL1234567. Votre nouveau solde est de 45300 FCFA.',
-  'MIXX BY YAS: Retrait de 5000 FCFA effectue. Frais 100 FCFA. '
-      'Reference MX998877. Nouveau solde 12300 FCFA.',
-  'ORABANK : Debit de 15000 FCFA sur votre compte le 27/11. '
-      'Libelle : ACHAT. Reference ORB4455.',
-];
-
 /// Traite toute la file des extraits non confirmés : **une modale par SMS**,
 /// champs préremplis, écriture uniquement après « Valider ».
 ///
