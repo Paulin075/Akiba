@@ -148,13 +148,14 @@ class _AkibaShellState extends State<AkibaShell> {
     setState(() => _index = 2);
   }
 
-  Future<void> _openAssistant() {
+  Future<void> _openAssistant({bool listen = false}) {
     return openAssistant(
       context,
       store: widget.store,
       revision: _revision,
       masked: _masked.value,
       settings: widget.settings,
+      listen: listen,
     );
   }
 
@@ -212,7 +213,7 @@ class _AkibaShellState extends State<AkibaShell> {
                 bottom: AkibaSpacing.lg,
                 child: AkibaSideActions(
                   onAdd: () => _openEntry(),
-                  onLongPressAdd: _openAssistant,
+                  onLongPressAdd: () => _openAssistant(listen: true),
                   onAssistant: _openAssistant,
                 ),
               ),

@@ -11,6 +11,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.provider.Telephony
+import android.util.Log
 
 /**
  * Récepteur des SMS financiers (Flooz, Mixx by Yas, banques).
@@ -31,7 +32,24 @@ class SmsReceiver : BroadcastReceiver() {
             .trim()
         if (body.isEmpty()) return
         val sender = messages.firstOrNull()?.originatingAddress ?: ""
-        if (!isFinancialSms(sender, body)) return
+        handle(context, sender, body)
+    }
+
+    /**
+     * Détection + notification, partagées avec le banc d'essai de débogage.
+     *
+     * Aucune analyse Dart ni base de données : le texte voyage dans l'Intent
+     * de la notification, l'application n'a pas besoin d'être ouverte.
+     */
+    private fun handle(context: Context, sender: String, body: String) {
+        if (body.isBlank()) {
+            Log.i(TAG, "corps vide, ignoré")
+            return
+        }
+        if (!isFinancialSms(sender, body)) {
+            Log.i(TAG, "expéditeur non financier, ignoré: $sender")
+            return
+        }
         notify(context, body)
     }
 
@@ -39,13 +57,20 @@ class SmsReceiver : BroadcastReceiver() {
         val text = "$sender $body".lowercase()
         val knownSource = SOURCES.any { text.contains(it) }
         if (!knownSource) return false
-        val hasCurrency = Regex("fcfa|xof|f\\s?cfa|cfa").containsMatchIn(body)
+        // Sur le texte **minusculé** : les opérateurs écrivent « FCFA » en
+        // capitales, et l'ancien test sensible à la casse ne les reconnaissait
+        // pas (aucune notification pour un vrai SMS Flooz).
+        val hasCurrency = Regex("fcfa|xof|f\\s?cfa|cfa").containsMatchIn(text)
         val hasAmount = Regex("\\d{1,3}([ .]\\d{3})+|\\d+").containsMatchIn(body)
         return hasCurrency && hasAmount
     }
 
     private fun notify(context: Context, body: String) {
-        if (!notificationsAllowed(context)) return
+        if (!notificationsAllowed(context)) {
+            Log.i(TAG, "notification non autorisée (permission ou réglage) " +
+                ": SMS reconnu mais rien affiché")
+            return
+        }
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE)
             as? NotificationManager ?: return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -86,6 +111,7 @@ class SmsReceiver : BroadcastReceiver() {
             .setContentIntent(pending)
             .build()
         manager.notify(NOTIFICATION_ID, notification)
+        Log.i(TAG, "SMS financier reconnu, notification $NOTIFICATION_ID postée")
     }
 
     private fun notificationsAllowed(context: Context): Boolean {
@@ -104,6 +130,16 @@ class SmsReceiver : BroadcastReceiver() {
     }
 
     companion object {
+        private const val TAG = "AKIBA_SMS"
+
+        /**
+         * Même chemin que [onReceive], appelé par le récepteur de test des
+         * builds de débogage : le test se fait donc **application fermée**,
+         * comme un vrai SMS, et non depuis un bouton de l'interface.
+         */
+        fun simulate(context: Context, sender: String, body: String) =
+            SmsReceiver().handle(context, sender, body)
+
         const val ACTION_OPEN = "com.akiba.action.SMS_OPEN"
         const val EXTRA_SMS_BODY = "akiba.sms.body"
         const val CHANNEL_ID = "akiba_sms"

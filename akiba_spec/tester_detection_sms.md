@@ -53,6 +53,38 @@ physique. Sur un téléphone, utiliser la méthode 1 ou un vrai SMS (méthode 3)
 
 ---
 
+## 2 bis. Téléphone réel, **application fermée** (banc d'essai de débogage)
+
+C'est la preuve demandée : l'application est **tuée** (`force-stop`), aucun
+bouton n'est touché, et le SMS arrive par le même code que le vrai récepteur.
+
+```bash
+# 1. Fermer complètement l'application
+adb shell am force-stop com.akiba.app
+adb shell pidof -s com.akiba.app        # doit ne rien afficher
+
+# 2. Simuler la réception (build debug uniquement ; le récepteur de test
+#    n'est pas déclaré dans l'APK publié). Les guillemets protègent le texte.
+adb shell 'am broadcast -f 0x20 -a com.akiba.action.DEBUG_SMS \
+  -p com.akiba.app --es sender FLOOZ \
+  --es body "FLOOZ: Vous avez recu 25000 FCFA de KOFFI AMEGAN. Ref FL1234567."'
+
+# 3. Vérifier la décision du récepteur
+adb logcat -d | grep AKIBA_SMS
+#   SMS financier reconnu, notification 4101 postée
+#   expéditeur non financier, ignoré: <expéditeur>
+#   notification non autorisée (permission ou réglage)
+
+# 4. Voir la notification, puis appuyer dessus : l'application s'ouvre sur la
+#    fiche préremplie (montant, opérateur, expéditeur, référence).
+adb shell cmd statusbar expand-notifications
+```
+
+`-f 0x20` (`FLAG_INCLUDE_STOPPED_PACKAGES`) est indispensable après un
+`force-stop`, sinon Android ne livre pas le broadcast à l'application arrêtée.
+Sur un téléphone en **Ne pas déranger**, la notification est silencieuse : c'est
+le réglage du téléphone, pas un défaut de l'application.
+
 ## 3. Téléphone physique : vrai SMS
 
 Un vrai SMS de dépôt/retrait Flooz, Mixx by Yas ou d'une banque suffit : il n'y

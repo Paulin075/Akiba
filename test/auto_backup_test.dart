@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:akiba/core/backup/auto_backup.dart';
+import 'package:akiba/core/backup/backup_code.dart';
 import 'package:akiba/core/backup/backup_service.dart';
 import 'package:akiba/core/backup/home_lab_setup.dart';
 import 'package:akiba/core/state/akiba_settings.dart';
@@ -53,6 +54,9 @@ void main() {
         List<int>.generate(32, (int i) => i),
       ),
       tokens: InMemoryLabTokenStore('jeton-test'),
+      // Le serveur local n'accepte que des enveloppes ouvertes par le code à
+      // 4 chiffres : sans code, aucune sauvegarde ne part.
+      codes: InMemoryBackupCodeStore('1234'),
       debounce: Duration.zero,
       retryInterval: null,
     );
@@ -98,6 +102,10 @@ void main() {
 
     final Map<String, dynamic> sent = await received.future;
     expect(sent['format'], 'akiba-backup');
+    // Ceinture et bretelles : l'enveloppe déposée sur le serveur s'ouvre avec
+    // le code, jamais avec un compte Google (sinon la restauration sans compte
+    // échouerait avec « cette sauvegarde appartient au compte … »).
+    expect(sent['kdf'], 'PBKDF2-CODE');
     expect(
       (sent['counts'] as Map<String, dynamic>)['accounts'],
       greaterThan(0),

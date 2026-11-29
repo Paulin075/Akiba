@@ -143,6 +143,33 @@ void main() {
       expect(result.fromAi, isTrue);
     });
 
+    test('une réponse JSON du modèle arrive en texte lisible', () async {
+      await settings.setFlag('ai_remote_enabled', true);
+      await settings.set('ai_provider', 'ollama');
+      final SavingsCoachResult result =
+          await SavingsCoach(
+            transportOverride:
+                ({
+                  required String modelId,
+                  required String prompt,
+                  required Duration timeout,
+                }) async =>
+                    '```json\n{"message": "Le cauri est fier de vous.", '
+                    '"conseil": "Continuez demain."}\n```',
+          ).enrich(
+            settings: settings,
+            kind: SavingsMessageKind.encouragement,
+            localMessage: 'Message local',
+            potName: 'Coffre',
+          );
+      // Aucune accolade, aucun guillemet, aucun bloc de code à l'écran.
+      expect(result.message, contains('Le cauri est fier de vous.'));
+      expect(result.message, contains('Continuez demain.'));
+      expect(result.message, isNot(contains('{')));
+      expect(result.message, isNot(contains('"')));
+      expect(result.message, isNot(contains('```')));
+    });
+
     test('une erreur réseau garde le message local', () async {
       await settings.setFlag('ai_remote_enabled', true);
       await settings.set('ai_provider', 'ollama');

@@ -175,6 +175,11 @@ class _LocalRestorePageState extends State<LocalRestorePage> {
       // jeton et code dans le coffre système, sauvegarde automatique armée.
       await _remember(normalized, token);
       await widget.settings.setFlag('restore_done', true);
+      // La sauvegarde lue peut dater d'avant le code à 4 chiffres (chiffrée
+      // par un compte Google). La sauvegarde automatique, armée ci-dessus par
+      // `_remember`, en renvoie une protégée par le code dès la prochaine
+      // écriture comme au prochain démarrage : le serveur ne garde alors
+      // qu'une copie restaurable sans compte.
       widget.onRestored();
       if (!mounted) return;
       setState(() {

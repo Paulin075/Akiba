@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import '../ai/ai_client.dart';
 import '../ai/ai_quota.dart';
 import '../ai/ai_remote.dart';
+import '../ai/ai_text.dart';
 import '../state/akiba_settings.dart';
 
 /// Nature du message local lié à l'épargne.
@@ -228,9 +229,26 @@ class SavingsCoach {
   }
 
   /// Retire les artefacts habituels d'un modèle et borne la longueur.
+  ///
+  /// Le modèle répond parfois un objet JSON
+  /// (`{"message": "…"}`) ou un bloc Markdown : `AiText` les ouvre et ne
+  /// rend que la phrase, jamais d'accolades ni de guillemets à l'écran.
   static String _clean(String raw) {
-    String text = raw.trim().replaceAll(RegExp(r'^["“”«»\s]+|["“”«»\s]+$'), '');
-    text = text.replaceAll(RegExp(r'^\d+[\).\s-]+'), '');
+    String text = AiText.plain(raw);
+    text = text
+        .split('\n')
+        .map((String line) => line.trim())
+        .where((String line) => line.isNotEmpty)
+        .join(' ')
+        .replaceAll(
+          RegExp(
+            r'^[\u201c\u201d\u00ab\u00bb"\s]+|[\u201c\u201d\u00ab\u00bb"\s]+$',
+          ),
+          '',
+        )
+        .replaceAll(RegExp(r'^\d+[\).\s-]+'), '')
+        .replaceAll(RegExp(r'\s{2,}'), ' ')
+        .trim();
     if (text.length > 140) text = '${text.substring(0, 137)}…';
     return text;
   }

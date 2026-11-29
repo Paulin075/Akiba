@@ -11,9 +11,13 @@ class QuickActionTile extends StatelessWidget {
     required this.label,
     this.onTap,
     this.caption,
+    this.leading,
   });
 
   final IconData icon;
+
+  /// Remplaçant optionnel de l'icône (logo officiel d'un compte, par exemple).
+  final Widget? leading;
   final String label;
   final VoidCallback? onTap;
 
@@ -48,7 +52,17 @@ class QuickActionTile extends StatelessWidget {
                     color: c.iconTile,
                     borderRadius: BorderRadius.circular(AkibaRadii.iconTile),
                   ),
-                  child: Icon(icon, size: 24, color: c.terracotta),
+                  child: leading == null
+                      ? Icon(icon, size: 24, color: c.terracotta)
+                      : Padding(
+                          padding: const EdgeInsets.all(3),
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(
+                              AkibaRadii.iconTile - 4,
+                            ),
+                            child: leading,
+                          ),
+                        ),
                 ),
                 const SizedBox(height: AkibaSpacing.sm),
                 Text(

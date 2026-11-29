@@ -4,4 +4,18 @@
          to allow setting breakpoints, to provide hot reload, etc.
     -->
     <uses-permission android:name="android.permission.INTERNET"/>
+
+    <application>
+        <!-- Banc d'essai des SMS (débogage seulement) : même détection et
+             même notification que le vrai récepteur. La commande adb complète
+             est documentée dans DebugSmsReceiver.kt. Absent de l'APK publié :
+             le manifeste release ne le déclare pas. -->
+        <receiver
+            android:name=".DebugSmsReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.akiba.action.DEBUG_SMS"/>
+            </intent-filter>
+        </receiver>
+    </application>
 </manifest>

@@ -16,6 +16,15 @@ enum AccountBrand {
   /// Logo officiel (`null` : emblème dessiné, cas du liquide).
   final String? asset;
 
+  /// Version **carrée** du logo, pour les tuiles d'icône (accueil).
+  ///
+  /// Orabank n'a qu'un logotype très large (255 × 79) : réduit à 44 dp il
+  /// devenait illisible, d'où ce carré taillé dans sa marque verte.
+  String? get iconAsset => switch (this) {
+    AccountBrand.orabank => 'assets/logos/orabank_square.png',
+    _ => asset,
+  };
+
   /// Relit un support depuis la base (repli liquide si valeur inconnue).
   static AccountBrand fromStorage(String value) {
     for (final AccountBrand brand in values) {

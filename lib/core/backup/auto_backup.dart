@@ -11,8 +11,8 @@ import '../../data/models/third_party.dart';
 import '../../data/models/transaction_record.dart';
 import '../notifications/app_notifications.dart';
 import '../state/akiba_settings.dart';
+import 'backup_code.dart';
 import 'backup_service.dart';
-import 'google_account.dart';
 import 'google_drive_backup.dart';
 import 'home_lab_setup.dart';
 
@@ -48,17 +48,22 @@ class AutoBackupCoordinator {
     BackupService? service,
     GoogleDriveService? google,
     LabTokenStore? tokens,
+    BackupCodeStore? codes,
     this.debounce = const Duration(seconds: 3),
     this.retryInterval = const Duration(seconds: 45),
   }) : _service = service ?? BackupService(store),
        _google = google ?? GoogleDriveService(),
-       _tokens = tokens ?? const SecureLabTokenStore();
+       _tokens = tokens ?? const SecureLabTokenStore(),
+       _codes = codes ?? const SecureBackupCodeStore();
 
   final AkibaStore store;
   final AkibaSettings settings;
   final BackupService _service;
   final GoogleDriveService _google;
   final LabTokenStore _tokens;
+
+  /// Code à 4 chiffres : seule clé du serveur local (jamais le compte Google).
+  final BackupCodeStore _codes;
 
   /// Regroupe les modifications rapprochées en une seule sauvegarde.
   final Duration debounce;
@@ -116,27 +121,26 @@ class AutoBackupCoordinator {
       final List<AutoBackupChannel> succeeded = <AutoBackupChannel>[];
       final List<AutoBackupChannel> failed = <AutoBackupChannel>[];
 
-      final Map<String, dynamic> envelope;
-      try {
-        final GoogleAccount account = await _google.currentAccount();
-        envelope = await _service.createEnvelope(
-          deviceId: 'akiba-${settings.timezone}',
-          account: account,
-        );
-      } catch (_) {
-        // Clé de sauvegarde indisponible : les deux canaux sont en attente.
-        await _markPending();
-        return AutoBackupResult(
-          attempted: true,
-          failed: List<AutoBackupChannel>.unmodifiable(targets),
-        );
-      }
+      // **Une enveloppe par cible.** Le Drive suit le compte Google ; le
+      // serveur local est toujours ouvert par le code à 4 chiffres. Une
+      // enveloppe unique chiffrée avec le compte Google, envoyée aussi au
+      // serveur, rendait la restauration sans compte impossible (le serveur
+      // répondait alors « cette sauvegarde appartient au compte … ») : c'est
+      // exactement ce que la sauvegarde automatique faisait.
+      Map<String, dynamic>? driveEnvelope;
+      Map<String, dynamic>? labEnvelope;
+      final String labCode = normalizeBackupCode(await _codes.read());
 
       for (final AutoBackupChannel channel in targets) {
         try {
           switch (channel) {
             case AutoBackupChannel.googleDrive:
               final String folder = settings.driveFolder.trim();
+              final Map<String, dynamic> envelope = driveEnvelope ??=
+                  await _service.createEnvelope(
+                    deviceId: 'akiba-${settings.timezone}',
+                    account: await _google.currentAccount(),
+                  );
               if (folder.isNotEmpty) {
                 await _service.saveToFolder(envelope, folder);
               } else {
@@ -147,6 +151,17 @@ class AutoBackupCoordinator {
               if (token.isEmpty) {
                 throw const BackupException('Jeton Home Lab absent.');
               }
+              if (!isValidBackupCode(labCode)) {
+                throw const BackupException(
+                  'Code de sauvegarde absent : le serveur local reste '
+                  'inutilisable sans code à 4 chiffres.',
+                );
+              }
+              final Map<String, dynamic> envelope = labEnvelope ??=
+                  await _service.createEnvelope(
+                    deviceId: 'akiba-${settings.timezone}',
+                    code: labCode,
+                  );
               await _service.putRemote(
                 url: settings.labUrl.trim(),
                 token: token,
@@ -159,6 +174,7 @@ class AutoBackupCoordinator {
           failed.add(channel);
         }
       }
+      if (succeeded.isEmpty) await _markPending();
 
       if (succeeded.isNotEmpty) {
         await settings.set(

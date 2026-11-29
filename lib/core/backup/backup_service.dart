@@ -406,8 +406,14 @@ class BackupService {
         'réessayez.',
       );
     }
+    // Enveloppe créée avant le code à 4 chiffres : elle ne s'ouvre qu'avec le
+    // compte Google qui l'a chiffrée. On le dit sans jargon, et on indique la
+    // sortie : la prochaine sauvegarde automatique sera protégée par le code.
     return const BackupException(
-      'Connectez le même compte Google pour restaurer cette sauvegarde.',
+      'Cette sauvegarde a été créée avant votre code à 4 chiffres, avec un '
+      'compte Google : seul ce compte peut l’ouvrir. Une fois une nouvelle '
+      'sauvegarde envoyée, le serveur ne contiendra plus que la version '
+      'protégée par votre code.',
     );
   }
 

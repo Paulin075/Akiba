@@ -47,6 +47,13 @@ const List<String> _incomeCategories = <String>[
   'Autre',
 ];
 
+/// Moteur de compréhension utilisé pour la phrase.
+///
+/// `local` lit la phrase sur l'appareil (règles, sans réseau) ; `embedded`
+/// interroge l'IA configurée dans l'application, qui répond et propose une
+/// action à confirmer.
+enum _Engine { local, embedded }
+
 /// Ouvre l'assistant IA.
 ///
 /// Analyse locale par défaut ; si une clé est enregistrée et que les appels
@@ -60,6 +67,7 @@ Future<void> openAssistant(
   required AkibaDataRevision revision,
   required bool masked,
   required AkibaSettings settings,
+  bool listen = false,
 }) {
   return showModalBottomSheet<void>(
     context: context,
@@ -70,6 +78,7 @@ Future<void> openAssistant(
       revision: revision,
       masked: masked,
       settings: settings,
+      listen: listen,
     ),
   );
 }
@@ -80,12 +89,16 @@ class _AssistantSheet extends StatefulWidget {
     required this.revision,
     required this.masked,
     required this.settings,
+    this.listen = false,
   });
 
   final AkibaStore store;
   final AkibaDataRevision revision;
   final bool masked;
   final AkibaSettings settings;
+
+  /// Démarre la dictée dès l'ouverture (appui long sur le cochon, M12).
+  final bool listen;
 
   @override
   State<_AssistantSheet> createState() => _AssistantSheetState();
@@ -123,6 +136,7 @@ class _AssistantSheetState extends State<_AssistantSheet> {
   bool _listening = false;
   bool _analysing = false;
   final SpeechToText _speech = SpeechToText();
+  _Engine _engine = _Engine.local;
   String _engineNote = 'Analyse locale';
   String? _message;
 
@@ -143,6 +157,13 @@ class _AssistantSheetState extends State<_AssistantSheet> {
         _accountId = accounts.isEmpty ? null : accounts.first.id;
       });
     });
+    if (widget.listen) {
+      // Appui long sur le cochon : l'assistant s'ouvre en écoute. Le moteur
+      // de l'appareil transcrit, l'analyse reste locale (aucune clé requise).
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _voice();
+      });
+    }
     widget.store
         .debts()
         .then((List<Debt> debts) {
@@ -199,10 +220,41 @@ class _AssistantSheetState extends State<_AssistantSheet> {
     super.dispose();
   }
 
-  Future<void> _analyse() async {
+  /// Analyse la phrase avec le moteur local ou l'IA embarquée.
+  ///
+  /// Une phrase qui commence par « Akiba » part toujours vers l'IA embarquée :
+  /// elle doit répondre, même quand l'analyse locale croit reconnaître une
+  /// opération. La bascule de la carte de compréhension peut forcer l'autre
+  /// moteur après coup.
+  Future<void> _analyse({_Engine? engine}) async {
     if (_analysing) return;
-    final AiDraft? local = AiCommandParser.parse(_text.text);
+    final bool addressed = AiCommandParser.isAddressedToAkiba(_text.text);
+    final String phrase = AiCommandParser.stripAkiba(_text.text);
+    final AiDraft? local = AiCommandParser.parse(phrase);
+    final _Engine chosen =
+        engine ?? (addressed ? _Engine.embedded : _Engine.local);
+
+    if (chosen == _Engine.embedded) {
+      await _askEmbedded(phrase, local: local);
+      return;
+    }
+
     if (local == null) {
+      // Bascule explicite vers l'analyse locale : elle ne peut pas inventer
+      // une opération, le message le dit au lieu de rappeler le modèle.
+      if (engine == _Engine.local) {
+        setState(() {
+          _answer = null;
+          _draft = null;
+          _engine = _Engine.local;
+          _engineNote = 'Analyse locale';
+          _message =
+              'L’analyse locale ne trouve pas d’opération chiffrée dans cette '
+              'phrase. Repassez en IA embarquée pour une réponse, ou dictez '
+              'une opération (ex. « j’ai payé 5 000… »).';
+        });
+        return;
+      }
       // Pas de montant : c'est une question (« combien me reste-t-il ? »),
       // pas un ordre. L'IA répond avec le résumé local, sans rien écrire.
       await _discuss();
@@ -212,7 +264,11 @@ class _AssistantSheetState extends State<_AssistantSheet> {
     // Créance / dette : le sens est déjà déterminé par la phrase, aucun
     // modèle ne peut le contredire. On applique la lecture locale.
     if (local.debtDirection != null) {
-      _applyDraft(local, 'Analyse locale · créance / dette');
+      _applyDraft(
+        local,
+        'Analyse locale · créance / dette',
+        source: _Engine.local,
+      );
       return;
     }
 
@@ -221,17 +277,25 @@ class _AssistantSheetState extends State<_AssistantSheet> {
     // locale est appliquée avant le modèle distant, qui l'avait comprise comme
     // une sortie « Alimentation ».
     if (local.isSavingsGoal) {
-      _applyDraft(local, 'Analyse locale · objectif d’épargne');
+      _applyDraft(
+        local,
+        'Analyse locale · objectif d’épargne',
+        source: _Engine.local,
+      );
       return;
     }
 
     if (!widget.settings.aiRemoteEnabled) {
-      _applyDraft(local, 'Analyse locale');
+      _applyDraft(local, 'Analyse locale', source: _Engine.local);
       return;
     }
     // Mode masqué : la phrase peut contenir un montant, rien ne part.
     if (widget.masked) {
-      _applyDraft(local, 'Analyse locale · masquage actif');
+      _applyDraft(
+        local,
+        'Analyse locale · masquage actif',
+        source: _Engine.local,
+      );
       return;
     }
 
@@ -251,14 +315,18 @@ class _AssistantSheetState extends State<_AssistantSheet> {
       if (!mounted) return;
       final AiRemoteSetup? setup = resolution.setup;
       if (setup == null) {
-        _applyDraft(local, resolution.note);
+        _applyDraft(local, resolution.note, source: _Engine.local);
         return;
       }
       // Quota journalier : une analyse distante = une unité, cascade comprise.
       final AiQuota quota = AiQuota(widget.settings);
       if (!await quota.consume()) {
         if (!mounted) return;
-        _applyDraft(local, 'Analyse locale · quota du jour atteint');
+        _applyDraft(
+          local,
+          'Analyse locale · quota du jour atteint',
+          source: _Engine.local,
+        );
         return;
       }
       final AkibaAiClient client = AkibaAiClient(
@@ -275,11 +343,11 @@ class _AssistantSheetState extends State<_AssistantSheet> {
       );
       final AiCallResult result = await client.generate(
         task: AiTask.quickEntry,
-        prompt: _remotePrompt(_text.text, summary),
+        prompt: _remotePrompt(phrase, summary),
       );
       if (!mounted) return;
       if (!result.ok) {
-        _applyDraft(local, result.note);
+        _applyDraft(local, result.note, source: _Engine.local);
         return;
       }
       final AiDraft? remote = _readRemote(result.text!, local);
@@ -288,16 +356,168 @@ class _AssistantSheetState extends State<_AssistantSheet> {
         remote == null
             ? 'Analyse locale · réponse du modèle illisible'
             : '${setup.provider.label} · ${result.modelId}',
+        source: remote == null ? _Engine.local : _Engine.embedded,
       );
     } finally {
       if (mounted) setState(() => _analysing = false);
     }
   }
 
+  /// Réponse de l'IA embarquée : un conseil, et une action proposée que la
+  /// personne confirme (ou non) dans la carte de compréhension.
+  Future<void> _askEmbedded(String phrase, {AiDraft? local}) async {
+    setState(() {
+      _engine = _Engine.embedded;
+      _message = null;
+      _answer = null;
+      _draft = null;
+    });
+    if (widget.masked) {
+      setState(() {
+        _message =
+            'Mode masqué : l’IA embarquée ne reçoit aucun montant. Désactivez '
+            'le masquage (Profil) ou repassez en analyse locale.';
+      });
+      return;
+    }
+    if (!widget.settings.aiRemoteEnabled) {
+      _applyDraftOrMessage(
+        local,
+        'Analyse locale · aucune IA configurée',
+        message:
+            'IA embarquée indisponible : configurez un modèle dans Profil → '
+            'Assistant IA, ou restez en analyse locale.',
+      );
+      return;
+    }
+
+    setState(() {
+      _analysing = true;
+      _message = null;
+      _answer = null;
+    });
+    try {
+      final AiRemoteResolution resolution = await resolveAiRemote(
+        widget.settings,
+        masked: widget.masked,
+      );
+      if (!mounted) return;
+      final AiRemoteSetup? setup = resolution.setup;
+      if (setup == null) {
+        _applyDraftOrMessage(
+          local,
+          resolution.note,
+          message: 'IA embarquée indisponible : ${resolution.note}',
+        );
+        return;
+      }
+      final AiQuota quota = AiQuota(widget.settings);
+      if (!await quota.consume()) {
+        if (!mounted) return;
+        _applyDraftOrMessage(
+          local,
+          'Analyse locale · quota du jour atteint',
+          message:
+              'Quota du jour atteint : l’IA embarquée ne peut pas répondre '
+              'aujourd’hui.',
+        );
+        return;
+      }
+      final AiFinanceSummary summary = await AiFinanceSummary.build(
+        widget.store,
+        masked: widget.masked,
+        language: widget.settings.language,
+      );
+      final AkibaAiClient client = AkibaAiClient(
+        models: setup.models,
+        transport: setup.transport,
+        maxAttempts: widget.settings.aiMaxAttempts,
+      );
+      final AiCallResult result = await client.generate(
+        task: AiTask.coaching,
+        prompt: _embeddedPrompt(phrase, summary),
+      );
+      if (!mounted) return;
+      if (!result.ok) {
+        _applyDraftOrMessage(
+          local,
+          result.note,
+          message: 'IA embarquée indisponible : ${result.note}',
+        );
+        return;
+      }
+      final _EmbeddedReply reply = _readEmbedded(result.text!);
+      if (reply.answer == null && reply.draft == null) {
+        _applyDraftOrMessage(
+          local,
+          'Analyse locale · réponse du modèle illisible',
+          message:
+              'Le modèle a répondu hors format : reformulez la phrase en une '
+              'seule demande.',
+        );
+        return;
+      }
+      final String engine = '${setup.provider.label} · ${result.modelId}';
+      if (reply.draft != null) {
+        setState(() => _answer = reply.answer);
+        _applyDraft(
+          reply.draft!,
+          engine,
+          source: _Engine.embedded,
+          keepAnswer: true,
+        );
+      } else {
+        setState(() {
+          _draft = null;
+          _answer = reply.answer;
+          _engineNote = engine;
+          _engine = _Engine.embedded;
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _analysing = false);
+    }
+  }
+
+  /// Applique la lecture locale quand elle existe, sinon affiche la raison :
+  /// l'absence d'IA ne doit jamais bloquer une phrase déjà comprise.
+  void _applyDraftOrMessage(
+    AiDraft? draft,
+    String engine, {
+    required String message,
+  }) {
+    if (draft != null) _applyDraft(draft, engine, source: _Engine.local);
+    setState(() => _message = message);
+  }
+
+  /// Bascule demandée depuis la carte de compréhension.
+  void _switchEngine(_Engine engine) {
+    if (_analysing || engine == _engine) return;
+    if (engine == _Engine.embedded && !widget.settings.aiRemoteEnabled) {
+      setState(() {
+        _message =
+            'IA embarquée indisponible : configurez un modèle dans Profil → '
+            'Assistant IA.';
+      });
+      return;
+    }
+    HapticFeedback.selectionClick();
+    unawaited(_analyse(engine: engine));
+  }
+
   /// Applique une proposition éditable, sans jamais écrire en base.
-  void _applyDraft(AiDraft draft, String engine) {
+  ///
+  /// [keepAnswer] conserve le conseil de l'IA affiché au-dessus de la carte :
+  /// une réponse peut à la fois expliquer et proposer une action.
+  void _applyDraft(
+    AiDraft draft,
+    String engine, {
+    _Engine source = _Engine.local,
+    bool keepAnswer = false,
+  }) {
     setState(() {
       _draft = draft;
+      _engine = source;
       _kind = draft.kind;
       _amount.text = '${draft.amount}';
       // Créance / dette : le champ devient le contact. « On me doit 12 000 »
@@ -342,7 +562,7 @@ class _AssistantSheetState extends State<_AssistantSheet> {
       }
       _engineNote = engine;
       _message = null;
-      _answer = null;
+      if (!keepAnswer) _answer = null;
     });
   }
 
@@ -420,6 +640,7 @@ class _AssistantSheetState extends State<_AssistantSheet> {
       }
       setState(() {
         _answer = answer;
+        _engine = _Engine.embedded;
         _engineNote = '${setup.provider.label} · ${result.modelId}';
         _message = null;
       });
@@ -437,6 +658,39 @@ class _AssistantSheetState extends State<_AssistantSheet> {
       'dans l’application. Si la question appelle une opération précise, '
       'indique-la en une phrase commençant par « Dites : ».\n'
       '${summary.toPrompt()}\nQuestion : ${jsonEncode(text)}';
+
+  /// Consigne de l'IA embarquée : elle répond toujours, et joint une action
+  /// proposée quand la phrase s'y prête. Elle n'écrit jamais elle-même.
+  String _embeddedPrompt(String text, AiFinanceSummary summary) {
+    final DateTime today = DateTime.now();
+    final String accounts = _loaded
+        .map((Account a) => '${a.name} (${a.brand.label})')
+        .join(', ');
+    return 'Tu es AKIBA, l’assistant financier embarqué de l’application. La '
+        'personne adresse sa phrase à toi (préfixe « Akiba ») : tu réponds '
+        'TOUJOURS, en français, même quand la phrase n’est pas une opération.\n'
+        'Réponds uniquement par un objet JSON, sans texte autour, avec les '
+        'clés : "answer" (ta réponse, 2 à 5 phrases, montants en FCFA), '
+        '"action" ("none" pour une question ou un conseil, sinon '
+        '"expense"|"income"|"transfer"|"savings"|"savings_goal"|'
+        '"third_party"|"debt"), "amount" (entier positif ; pour '
+        '"savings_goal" c’est le versement QUOTIDIEN), "daily_amount" et '
+        '"target" (objectif d’épargne : rythme quotidien et prix), "goal" '
+        '(nom court de l’objectif, ex. "Moniteur"), "category", "account", '
+        '"to_account", "note", "debtDirection" ("owedToMe"|"iOwe"|null) et '
+        '"confidence" (0 à 1).\n'
+        'Règles : n’invente aucun montant absent de la phrase ou du résumé. '
+        'Si la personne veut financer un achat et donne un prix ou une '
+        'échéance, propose "savings_goal" avec "target" = le prix connu et un '
+        'versement quotidien calculé pour tenir l’échéance ; dans "answer", '
+        'demande clairement si elle veut que tu crées cet objectif. Tu ne '
+        'crées jamais rien toi-même : elle confirme dans la carte de '
+        'compréhension. Un versement d’épargne n’est jamais une dépense, et '
+        'l’argent de tiers n’est jamais un revenu. Date du jour : '
+        '${today.year}-${today.month}-${today.day}.\n'
+        'Comptes disponibles : $accounts.\n${summary.toPrompt()}\n'
+        'Phrase : ${jsonEncode(text)}';
+  }
 
   /// Consigne stricte : un seul objet JSON, aucune invention de montant.
   String _remotePrompt(String text, AiFinanceSummary summary) {
@@ -538,6 +792,46 @@ class _AssistantSheetState extends State<_AssistantSheet> {
     } catch (_) {
       return null;
     }
+  }
+
+  /// Relit une réponse de l'IA embarquée : le conseil et, si elle en propose
+  /// un, le brouillon d'action à confirmer.
+  _EmbeddedReply _readEmbedded(String raw) {
+    String cleaned = raw.trim();
+    final int start = cleaned.indexOf('{');
+    final int end = cleaned.lastIndexOf('}');
+    if (start < 0 || end <= start) return const _EmbeddedReply();
+    cleaned = cleaned.substring(start, end + 1);
+    Object? decoded;
+    try {
+      decoded = jsonDecode(cleaned);
+    } catch (_) {
+      return const _EmbeddedReply();
+    }
+    if (decoded is! Map) return const _EmbeddedReply();
+    final Object? answer =
+        decoded['answer'] ??
+        decoded['réponse'] ??
+        decoded['reponse'] ??
+        decoded['conseil'] ??
+        decoded['message'];
+    final String prose = answer is String ? AiText.plain(answer) : '';
+    final String action = '${decoded['action'] ?? 'none'}'.toLowerCase();
+    final bool proposes =
+        action != 'none' &&
+        action != 'question' &&
+        action != 'aucune' &&
+        action != 'null';
+    final AiDraft? draft = proposes
+        ? _readRemote(
+            cleaned,
+            AiDraft(kind: TransactionKind.expense, amount: 0),
+          )
+        : null;
+    return _EmbeddedReply(
+      answer: prose.trim().isEmpty ? null : prose.trim(),
+      draft: draft,
+    );
   }
 
   Future<void> _save() async {
@@ -865,8 +1159,8 @@ class _AssistantSheetState extends State<_AssistantSheet> {
         ..showSnackBar(
           SnackBar(
             content: Text(
-              'Versement d’épargne enregistré : le solde disponible ne baisse '
-              'pas. $local',
+              'Versement d’épargne enregistré : le montant est déduit du '
+              'compte choisi. $local',
             ),
             duration: const Duration(seconds: 4),
           ),
@@ -1037,7 +1331,8 @@ class _AssistantSheetState extends State<_AssistantSheet> {
                       textCapitalization: TextCapitalization.sentences,
                       decoration: _field(
                         c,
-                        'Ex. « j’ai payé 5 000 pour le transport hier »',
+                        'Ex. « j’ai payé 5 000 pour le transport hier » · '
+                        '« Akiba, … » pour l’IA embarquée',
                       ),
                     ),
                     const SizedBox(height: AkibaSpacing.sm),
@@ -1116,10 +1411,17 @@ class _AssistantSheetState extends State<_AssistantSheet> {
                             ),
                             const SizedBox(height: AkibaSpacing.xs),
                             _AnswerText(text: _answer!, colors: c),
+                            if (_draft == null) ...<Widget>[
+                              const SizedBox(height: AkibaSpacing.md),
+                              _engineSwitch(c),
+                            ],
                             const SizedBox(height: AkibaSpacing.sm),
                             Text(
-                              'Aucune écriture : dictez l’opération pour la '
-                              'confirmer.',
+                              _draft == null
+                                  ? 'Aucune écriture : dictez l’opération '
+                                        'pour la confirmer.'
+                                  : 'Rien n’est écrit avant votre confirmation '
+                                        'ci-dessous.',
                               style: AkibaTypography.legend.copyWith(
                                 color: c.textMuted,
                                 fontSize: 11,
@@ -1178,6 +1480,8 @@ class _AssistantSheetState extends State<_AssistantSheet> {
                                   ),
                                 ],
                               ),
+                              const SizedBox(height: AkibaSpacing.md),
+                              _engineSwitch(c),
                               const SizedBox(height: AkibaSpacing.md),
                               if (_debtDirection != null) ...<Widget>[
                                 Container(
@@ -1508,6 +1812,35 @@ class _AssistantSheetState extends State<_AssistantSheet> {
     );
   }
 
+  /// Choix du moteur dans la carte de compréhension : la même phrase peut être
+  /// relue sur l'appareil ou confiée à l'IA embarquée, sans la retaper.
+  Widget _engineSwitch(AkibaColors c) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        SegmentedControl(
+          segments: const <String>['Analyse locale', 'IA embarquée'],
+          selectedIndex: _engine == _Engine.embedded ? 1 : 0,
+          onChanged: (int index) =>
+              _switchEngine(index == 1 ? _Engine.embedded : _Engine.local),
+        ),
+        const SizedBox(height: AkibaSpacing.xs),
+        Text(
+          _engine == _Engine.embedded
+              ? 'L’IA embarquée répond et propose ; rien n’est écrit avant '
+                    'votre confirmation.'
+              : 'Analyse locale, sans réseau : la phrase ne quitte pas le '
+                    'téléphone.',
+          style: AkibaTypography.legend.copyWith(
+            color: c.textMuted,
+            fontSize: 11,
+            height: 1.35,
+          ),
+        ),
+      ],
+    );
+  }
+
   /// Carte dédiée à un objectif d'épargne récurrent.
   ///
   /// Elle remplace la carte d'opération : le montant dicté est un versement
@@ -1552,6 +1885,8 @@ class _AssistantSheetState extends State<_AssistantSheet> {
               ),
             ],
           ),
+          const SizedBox(height: AkibaSpacing.md),
+          _engineSwitch(c),
           const SizedBox(height: AkibaSpacing.md),
           Container(
             padding: const EdgeInsets.all(AkibaSpacing.md),
@@ -1783,6 +2118,14 @@ class _AssistantSheetState extends State<_AssistantSheet> {
       borderSide: BorderSide.none,
     ),
   );
+}
+
+/// Réponse de l'IA embarquée : un conseil, et l'action qu'elle propose.
+class _EmbeddedReply {
+  const _EmbeddedReply({this.answer, this.draft});
+
+  final String? answer;
+  final AiDraft? draft;
 }
 
 class _MicButton extends StatelessWidget {

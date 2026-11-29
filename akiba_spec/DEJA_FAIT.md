@@ -2220,13 +2220,41 @@ titre de la tuile de suppression affichait la clé brute `account` → « Mon co
 
 Captures conservées dans `screenshots/` (hors dépôt Git).
 
-#### Ce qui n'est **pas** fait (volontairement ou faute d'appareil)
+---
 
-- Aucune exécution graphique : l'en-tête à pastille, la modification de solde,
-  la suppression de compte et la modale SMS n'ont pas été vues à l'écran.
-- Le flux SMS réel (SMS reçu, notification, redémarrage) n'a pas été validé sur
-  un téléphone : la procédure de test est dans `akiba_spec/tester_detection_sms.md`.
-- La tâche WorkManager de reprise n'a pas été observée sur appareil.
-- Lecture directe de la boîte de réception SMS (pour retrouver un SMS dont la
+### Étape 37 — corrections après usages réels du 28/11/2026
+
+Signalements de la personne qui utilise l'application, tous reproduits puis
+corrigés sur le Samsung SM-G781V :
+
+| Signalement | Cause trouvée | Correction |
+| --- | --- | --- |
+| « La restauration du serveur dit encore que la sauvegarde appartient à un compte e-mail, alors que j'ai mis un code à 4 chiffres » | La sauvegarde automatique fabriquait **une seule** enveloppe, chiffrée avec le compte Google, et l'envoyait **aussi** au serveur : `latest.json` était donc écrasé par une version 3 à chaque écriture. Le code ne pouvait pas l'ouvrir, d'où le message. | `AutoBackupCoordinator` construit désormais **une enveloppe par cible** : Drive avec le compte Google, serveur local **toujours** avec le code (`kdf: PBKDF2-CODE`). Sans code, le canal serveur échoue explicitement au lieu d'envoyer une copie inutilisable. Test `auto_backup_test` enrichi (`kdf` vérifié). |
+| Restauration refusée avec un ancien fichier serveur | Une enveloppe créée avant le code ne peut être ouverte que par le compte Google. Le message était technique. | Message explicite : « créée avant votre code à 4 chiffres, avec un compte Google… la prochaine sauvegarde ne contiendra plus que la version protégée par votre code ». |
+| « Remplacer les icônes des comptes par les vrais logos » | `QuickActionTile` ne savait afficher qu'une `IconData`. | `leading` accepte un widget ; l'accueil utilise les logos officiels (`assets/logos/`) ; Orabank, dont le logotype est très large (255 × 79), reçoit un carré taillé dans sa marque (`orabank_square.png`) via `AccountBrand.iconAsset`. |
+| « Le message IA de l'épargne arrive en JSON » | `SavingsCoach` ne retirait que les guillemets : un objet JSON ou un bloc Markdown passait tel quel. | Le nettoyage passe par `AiText`, le même nettoyeur que le reste de l'application ; test `une réponse JSON du modèle arrive en texte lisible`. |
+| « La soustraction du compte n'est pas faite quand j'épargne » | L'écriture était correcte (`amount: -montant`, `kind: savings`) mais le bandeau affirmait « le solde disponible ne baisse pas ». | Bandeau corrigé : « le montant est déduit du compte choisi ». Vérifié sur appareil : le versement apparaît en « Versement épargne −95 700 » et les soldes de comptes baissent en conséquence. |
+| « Les tests SMS doivent se faire application fermée, pas avec un bouton » | Aucun moyen de tester l'application **tuée** : Android interdit à `adb` d'émettre le broadcast protégé `SMS_RECEIVED`. Et la détection Kotlin testait « FCFA » en **minuscules** : un vrai SMS, écrit en capitales, n'était jamais reconnu. | 1) `isFinancialSms` analyse le texte minusculé (correction du bug réel). 2) `DebugSmsReceiver`, déclaré **uniquement** dans `src/debug/AndroidManifest.xml`, rejoue exactement le chemin du vrai récepteur ; procédure documentée dans `tester_detection_sms.md`. 3) Journalisation `AKIBA_SMS` du motif exact. |
+
+**Vérification application fermée (preuve)** : `am force-stop` puis diffusion du
+banc d'essai → le processus est relancé par le système (pid nouveau), le journal
+affiche `SMS financier reconnu, notification 4101 postée`, la notification
+« Nouveau SMS financier » apparaît (sans montant), et un appui dessus ouvre
+l'application sur la fiche préremplie « Dépôt/réception 25 000 FCFA · Flooz ·
+KOFFI AMEGAN · Réf FL1234567 », pastille à 1.
+
+**M12** : l'appui long sur le cochon ouvre l'assistant **en dictée**
+(`openAssistant(listen: true)`), vérifié à l'écran ; le geste ne dépend d'aucune
+clé (moteur de reconnaissance de l'appareil).
+
+#### Ce qui reste à faire (faute d'appareil ou de compte externe)
+
+- SMS **réellement reçu** d'un opérateur : la détection est validée, l'arrivée
+d'un vrai message dépend de l'opérateur.
+- Reprise WorkManager et sauvegarde Google silencieuse : non observées sur
+  appareil (serveur Home Lab absent du réseau de test).
+- Lecture directe de la boîte de réception SMS (retrouver un SMS dont la
   notification a été effacée **et** dont l'application n'a jamais été ouverte)
   reste à faire : elle exigerait une requête native sur l'inbox.
+- Tests de téléphone : le mode **Ne pas déranger** était actif, donc les
+  notifications sont silencieuses (comportement Android, rien à corriger).

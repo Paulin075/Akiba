@@ -605,6 +605,16 @@ class _AccountsStrip extends StatelessWidget {
               Expanded(
                 child: QuickActionTile(
                   icon: shown[i].account.brand.fallbackIcon,
+                  // Logo officiel du support (Flooz, Mixx by Yas, Orabank) :
+                  // l'icône générique ne sert qu'au liquide, qui n'a pas de
+                  // marque.
+                  leading: shown[i].account.brand.iconAsset == null
+                      ? null
+                      : Image.asset(
+                          shown[i].account.brand.iconAsset!,
+                          fit: BoxFit.cover,
+                          filterQuality: FilterQuality.medium,
+                        ),
                   label: shown[i].account.name,
                   onTap: onOpen,
                   caption: AkibaMoney.format(shown[i].balance, masked: masked),
