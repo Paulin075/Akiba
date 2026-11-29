@@ -68,12 +68,6 @@ class _BackupSheetState extends State<_BackupSheet> {
   );
   late final TextEditingController _labToken = TextEditingController();
 
-  /// Nom du dossier de cette personne sur le serveur : envoyé au serveur sous
-  /// la forme `JETON:nom`, il évite que tout le monde écrive dans `default/`.
-  late final TextEditingController _labUser = TextEditingController(
-    text: widget.settings.raw('lab_user'),
-  );
-
   /// Code à 4 chiffres du serveur de sauvegarde : demandé à la configuration,
   /// puis à chaque restauration sur un autre appareil.
   late final TextEditingController _labCode = TextEditingController();
@@ -155,7 +149,6 @@ class _BackupSheetState extends State<_BackupSheet> {
     _folder.dispose();
     _labUrl.dispose();
     _labToken.dispose();
-    _labUser.dispose();
     _labCode.dispose();
     _stage.dispose();
     super.dispose();
@@ -244,7 +237,6 @@ class _BackupSheetState extends State<_BackupSheet> {
       final HomeLabSetupResult result = await _lab.activateToken(
         _labToken.text,
         code: _labCode.text,
-        user: _labUser.text,
       );
       if (!mounted) return;
       // Ni le jeton ni le code ne restent en clair dans un champ après
@@ -271,9 +263,9 @@ class _BackupSheetState extends State<_BackupSheet> {
 
   Future<void> _persistTargetSettings() async {
     await widget.settings.set('backup_drive_folder', _folder.text.trim());
-    // L'URL seule est persistée ici : le jeton vit dans le coffre du système.
+    // L'URL seule est persistée ici : le jeton vit dans le coffre du système
+    // et le nom du dossier vient du profil, sans saisie.
     await widget.settings.set('lab_url', _labUrl.text.trim());
-    await widget.settings.set('lab_user', _labUser.text.trim());
   }
 
   Future<DateTime?> _localLastMutation() async {
@@ -849,23 +841,13 @@ class _BackupSheetState extends State<_BackupSheet> {
                             'Jeton d’accès Home Lab (JETON seul suffit)',
                           ),
                         ),
-                        const SizedBox(height: AkibaSpacing.sm),
-                        TextField(
-                          controller: _labUser,
-                          autocorrect: false,
-                          enableSuggestions: false,
-                          decoration: _field(
-                            c,
-                            'Nom du dossier sur le serveur (ex. mamadou)',
-                          ),
-                        ),
                         const SizedBox(height: AkibaSpacing.xs),
                         Text(
-                          'Vos sauvegardes vont dans un dossier à votre nom '
-                          '(data/backups/mamadou/). Sans nom, le serveur range '
-                          'tout dans « default » et les sauvegardes de '
-                          'plusieurs personnes s’écrasent. Laisser vide utilise '
-                          'le prénom et le nom du profil.',
+                          'Vos sauvegardes vont dans un dossier à votre nom, '
+                          'créé automatiquement à partir du prénom et du nom de '
+                          'votre profil (data/backups/prenom_nom/). Rien à '
+                          'saisir : le même nom est retrouvé seul lors d’une '
+                          'restauration sur un autre appareil.',
                           style: AkibaTypography.legend.copyWith(
                             color: c.textMuted,
                             height: 1.45,

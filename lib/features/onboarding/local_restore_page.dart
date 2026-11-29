@@ -22,6 +22,10 @@ typedef LocalBackupFetcher =
 typedef LocalBackupRestorer =
     Future<Map<String, int>> Function(Map<String, dynamic> envelope);
 
+/// Liste les dossiers nominatifs du serveur (noms seulement).
+typedef LabFoldersFetcher =
+    Future<List<String>> Function(String url, String token);
+
 /// Page dédiée de l'onboarding : connexion au serveur de sauvegarde local
 /// (Home Lab) avec l'adresse et le jeton, puis restauration automatique.
 ///
@@ -38,6 +42,7 @@ class LocalRestorePage extends StatefulWidget {
     this.backup,
     this.fetcher,
     this.restorer,
+    this.foldersFetcher,
   });
 
   final AkibaStore store;
@@ -47,6 +52,7 @@ class LocalRestorePage extends StatefulWidget {
   final BackupService? backup;
   final LocalBackupFetcher? fetcher;
   final LocalBackupRestorer? restorer;
+  final LabFoldersFetcher? foldersFetcher;
 
   @override
   State<LocalRestorePage> createState() => _LocalRestorePageState();
@@ -83,18 +89,10 @@ class _LocalRestorePageState extends State<LocalRestorePage> {
     super.dispose();
   }
 
-  Future<Map<String, dynamic>?> _fetch(
-    String url,
-    String token, {
-    String fallback = '',
-  }) {
+  Future<Map<String, dynamic>?> _fetch(String url, String token) {
     final LocalBackupFetcher? injected = widget.fetcher;
     if (injected != null) return injected(url, token);
-    return _service.fetchRemote(
-      url: url,
-      token: token,
-      fallbackToken: fallback,
-    );
+    return _service.fetchRemote(url: url, token: token);
   }
 
   Future<Map<String, int>> _restore(Map<String, dynamic> envelope) async {
@@ -109,6 +107,54 @@ class _LocalRestorePageState extends State<LocalRestorePage> {
       account: account,
       code: normalizeBackupCode(_code.text),
     );
+  }
+
+  /// Dossiers nominatifs du serveur : ils portent le prénom et le nom de
+  /// chaque personne, sans qu'elle ait à les saisir sur un appareil neuf.
+  Future<List<String>> _folders(String url, String token) async {
+    final LabFoldersFetcher? injected = widget.foldersFetcher;
+    if (injected != null) return injected(url, token);
+    return _service.listRemoteFolders(url: url, token: token);
+  }
+
+  /// Jetons à essayer, dans l'ordre.
+  ///
+  /// Le nom du dossier n'est jamais demandé : il vient du profil, ou des
+  /// dossiers que le serveur annonce. `JETON` seul reste essayé en dernier
+  /// pour les sauvegardes antérieures, restées dans `default/`.
+  Future<List<String>> _candidates(String url, String token) async {
+    final List<String> candidates = <String>[];
+    final String folder = labFolderName(widget.settings);
+    if (folder.isNotEmpty) {
+      candidates.add('$token:$folder');
+    } else {
+      for (final String found in await _folders(url, token)) {
+        candidates.add('$token:$found');
+      }
+    }
+    candidates.add(token);
+    return candidates;
+  }
+
+  /// Dossier contenu dans un jeton `JETON:nom` (vide pour `JETON` seul).
+  String _folderOf(String candidate, String token) {
+    if (candidate == token) return '';
+    final int separator = candidate.indexOf(':');
+    if (separator <= 0 || separator == candidate.length - 1) return '';
+    return candidate.substring(separator + 1);
+  }
+
+  /// Complète le prénom et le nom du profil quand la sauvegarde n'en portait
+  /// pas, à partir du dossier nominatif du serveur (`Akouvi_Kossi`).
+  Future<void> _recoverProfile(String folder) async {
+    final List<String> parts = labProfileFromFolder(folder);
+    if (parts[0].isEmpty) return;
+    if (widget.settings.firstName.trim().isEmpty) {
+      await widget.settings.set('first_name', parts[0]);
+    }
+    if (parts[1].isNotEmpty && widget.settings.lastName.trim().isEmpty) {
+      await widget.settings.set('last_name', parts[1]);
+    }
   }
 
   /// Cherche la sauvegarde la plus récente, puis la restaure **sans seconde
@@ -141,23 +187,41 @@ class _LocalRestorePageState extends State<LocalRestorePage> {
     });
 
     try {
-      // Même dossier que la sauvegarde automatique : `JETON:nom`. Sans le
-      // nom, le serveur cherche dans `default/` et ne trouve rien.
-      final Map<String, dynamic>? envelope = await _fetch(
-        normalized,
-        labBearerToken(token, widget.settings),
-        // Repli : une sauvegarde antérieure au nom de dossier est dans
-        // `default/` ; elle doit rester restaurable.
-        fallback: token,
-      );
+      // Dossier de cette personne : celui du profil, ou celui que le serveur
+      // annonce. Aucun nom à saisir, même sur un appareil neuf.
+      final List<String> candidates = await _candidates(normalized, token);
+      final int named = candidates.where((String c) => c != token).length;
+      Map<String, dynamic>? envelope;
+      String chosen = '';
+      for (final String candidate in candidates) {
+        final Map<String, dynamic>? found = await _fetch(normalized, candidate);
+        if (found == null) continue;
+        // Plusieurs dossiers nominatifs : le code à 4 chiffres est la seule
+        // preuve d'appartenance avant toute écriture. Un dossier unique est
+        // pris directement, sans rien demander.
+        if (named > 1 && candidate != token) {
+          final String typed = normalizeBackupCode(_code.text);
+          if (!isValidBackupCode(typed)) continue;
+          if (!await _service.opensWithCode(found, typed)) continue;
+        }
+        envelope = found;
+        chosen = candidate;
+        break;
+      }
       if (!mounted) return;
       if (envelope == null) {
+        final bool manyFolders =
+            named > 1 && !isValidBackupCode(_code.text);
         setState(() {
           _busy = false;
-          _status =
-              'Aucune sauvegarde AKIBA trouvée sur ce serveur pour '
-              'ce jeton. Vous pouvez continuer : la première '
-              'sauvegarde sera créée plus tard.';
+          _status = manyFolders
+              ? 'Plusieurs personnes ont une sauvegarde sur ce serveur : '
+                    'saisissez votre code à 4 chiffres, il identifie votre '
+                    'dossier. Sinon, vous pouvez continuer : la première '
+                    'sauvegarde sera créée plus tard.'
+              : 'Aucune sauvegarde AKIBA trouvée sur ce serveur pour '
+                    'ce jeton. Vous pouvez continuer : la première '
+                    'sauvegarde sera créée plus tard.';
         });
         return;
       }
@@ -189,7 +253,12 @@ class _LocalRestorePageState extends State<LocalRestorePage> {
       if (!mounted) return;
       // Configuration conservée pour les sauvegardes suivantes : adresse,
       // jeton et code dans le coffre système, sauvegarde automatique armée.
-      await _remember(normalized, token);
+      await _remember(normalized, chosen);
+      // Les réglages restaurés portent déjà le prénom et le nom ; on les
+      // relit, puis on complète depuis le dossier du serveur si l'ancienne
+      // sauvegarde n'en contenait pas.
+      await widget.settings.load();
+      await _recoverProfile(_folderOf(chosen, token));
       await widget.settings.setFlag('restore_done', true);
       // La sauvegarde lue peut dater d'avant le code à 4 chiffres (chiffrée
       // par un compte Google). La sauvegarde automatique, armée ci-dessus par
@@ -305,13 +374,11 @@ class _LocalRestorePageState extends State<LocalRestorePage> {
                     'Sans compte Google, connectez le serveur de sauvegarde '
                     'de votre Wi-Fi. Saisissez son adresse ou son IP, son jeton '
                     'd’accès, puis le code à 4 chiffres choisi lors de la '
-                    'configuration de la sauvegarde. Si le jeton est partagé, '
-                    'votre nom de profil est ajouté automatiquement après '
-                    '« : » — vous pouvez aussi l’écrire vous-même (exemple '
-                    '9f2c8a…:mamadou) : vos sauvegardes restent dans votre '
-                    'propre dossier. AKIBA '
-                    'cherche la sauvegarde la plus récente et la restaure '
-                    'automatiquement. Rien n’est supprimé sur cet appareil.',
+                    'configuration de la sauvegarde. AKIBA retrouve seul votre '
+                    'dossier : votre prénom et votre nom viennent du profil ou '
+                    'du dossier du serveur, rien n’est à saisir. Il restaure '
+                    'automatiquement la sauvegarde la plus récente de cette '
+                    'personne. Rien n’est supprimé sur cet appareil.',
                     style: AkibaTypography.body.copyWith(
                       color: c.textMuted,
                       height: 1.5,

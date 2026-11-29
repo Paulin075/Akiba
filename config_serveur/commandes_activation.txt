@@ -78,6 +78,11 @@ curl -s -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8080/backup
 curl -i -H "Authorization: Bearer $TOKEN2" http://127.0.0.1:8080/backup
 # -> HTTP 404 : dossiers bien séparés
 
+# Vérifier la découverte automatique des dossiers (utilisée à la restauration)
+curl -s -H "Authorization: Bearer $SHARED" http://127.0.0.1:8080/folders
+# -> {"status":"ok","folders":[{"name":"mamadou","bytes":...,"updated_at":...}]}
+# Noms et dates seulement : aucun contenu de sauvegarde n'est exposé.
+
 # Vérifier les dossiers créés :
 sudo ls -l /DATA/AppData/akiba-backup/data/backups/
 

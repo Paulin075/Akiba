@@ -85,12 +85,15 @@ le disque. Un nom est obligatoire pour être vraiment séparé : sans nom, tout
 le monde écrit dans `default`.
 
 > **Depuis AKIBA 1.0.0 (29/11/2026), le nom est ajouté automatiquement.**
-> L'application envoie `Authorization: Bearer JETON:nom`, où `nom` vient du
-> champ **« Nom du dossier sur le serveur »** (Profil → Sauvegardes → Home Lab),
-> ou à défaut du prénom et du nom du profil. Il n'y a donc plus besoin de
-> taper `:son_nom` à la main — la saisie manuelle (`JETON:nom`) reste acceptée
-> et prioritaire. Si plusieurs personnes partagent un téléphone, chacune met
-> son propre nom dans ce champ.
+> L'application envoie `Authorization: Bearer JETON:prénom_nom`, construit à
+> partir du prénom et du nom du **profil**. Il n'y a **aucun champ à remplir**
+> dans Profil → Sauvegardes → Home Lab : le dossier suit le profil. La saisie
+> manuelle `JETON:nom` reste acceptée si vous l'écrivez vous-même.
+>
+> Sur un appareil neuf, la restauration ne demande pas non plus le nom :
+> `GET /folders` annonce les dossiers existants, AKIBA choisit celui de la
+> personne (le code à 4 chiffres tranche si plusieurs dossiers existent), puis
+> récupère le prénom et le nom depuis le nom du dossier.
 >
 > Les sauvegardes créées avant cette date sont restées dans `default/` :
 > AKIBA les retrouve (repli automatique à la restauration) et la première
@@ -171,9 +174,13 @@ sudo ufw status
 TOKEN="LE_JETON_PARTAGE:mamadou"
 curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8080/health
 curl -i -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8080/
+curl -s -H "Authorization: Bearer LE_JETON_PARTAGE" http://127.0.0.1:8080/folders
 ```
 
 * `/health` → `{"status":"ok","user":"mamadou","shared_token":true,…}`
+* `/folders` → `{"status":"ok","folders":[{"name":"mamadou",…}]}` : les noms
+  de dossiers seulement, jamais leur contenu. C'est cette route qui permet à
+  AKIBA de retrouver seul le dossier d'une personne sur un appareil neuf.
 * `GET /` sans sauvegarde → **HTTP 404** (et non 204 vide) : AKIBA affiche
   alors « Aucune sauvegarde AKIBA trouvée sur ce serveur ».
 * `GET /` avec sauvegarde → l'enveloppe JSON brute, identique à l'octet près
@@ -235,13 +242,17 @@ Profil → Sauvegarde → Serveur local (Home Lab) :
 | --- | --- |
 | Adresse | `http://192.168.1.20:8080` (IP du serveur sur le même Wi-Fi) |
 | Jeton | `LE_JETON_PARTAGE` (le jeton seul suffit) |
-| Nom du dossier | `mamadou` (ou laisser vide : prénom + nom du profil) |
 | Code de sauvegarde | 4 chiffres, demandés à la restauration |
 
-Le champ **Nom du dossier** est envoyé au serveur sous la forme
-`JETON:nom` : c'est lui qui crée `data/backups/mamadou/`. Écrire directement
-`LE_JETON_PARTAGE:mamadou` dans le champ jeton produit exactement le même
-résultat (la saisie manuelle reste prioritaire).
+Il n'y a **aucun champ « nom de dossier »** : le prénom et le nom saisis à
+l'onboarding nomment le dossier, envoyé sous la forme `JETON:prénom_nom`, ce qui
+crée `data/backups/prenom_nom/`. Modifier le prénom ou le nom dans Profil change
+donc le nom du dossier des sauvegardes suivantes.
+
+La restauration non plus ne demande pas le nom : `GET /folders` liste les
+dossiers du serveur, AKIBA prend celui de la personne et en tire son prénom et
+son nom. Quand plusieurs dossiers existent sous le même jeton partagé, c'est le
+**code à 4 chiffres** qui désigne la bonne sauvegarde.
 
 L'application ajoute `http://` automatiquement si vous saisissez seulement
 `192.168.1.20:8080`. En onboarding, l'écran « Restaurer depuis mon serveur »
@@ -258,10 +269,10 @@ local (`usesCleartextTraffic="true"`).
 | --- | --- | --- |
 | `401` | jeton refusé par le serveur (voir ci-dessous) | corriger le jeton, puis **recréer** le conteneur (`docker compose up -d`) |
 | `404` sur `GET /` | aucune sauvegarde pour ce nom | lancer une sauvegarde depuis AKIBA avec le même `JETON:nom` |
-| Les deux personnes voient la même sauvegarde | même nom après le jeton, ou aucun nom (`default`) | un nom différent par personne |
+| Les deux personnes voient la même sauvegarde | même prénom + nom de profil, ou aucun nom (`default`) | un prénom et un nom différents par personne dans Profil |
 | `400 Ce JSON n'est pas une enveloppe…` | corps envoyé par un autre outil, ou serveur ancien pour un rapport PDF | mettre `main.py` à jour puis `docker compose up -d --build` |
 | Les rapports PDF n'arrivent pas | ancien serveur qui refusait `pdf-base64` | même correction ; le PDF va dans `<nom>/reports/` |
-| Tout le monde écrit dans `default/` | aucun nom de dossier envoyé | renseigner « Nom du dossier » dans AKIBA (ou `JETON:nom`) |
+| Tout le monde écrit dans `default/` | aucun prénom ni nom dans le profil | renseigner le prénom et le nom dans Profil : le dossier en découle sans saisie supplémentaire |
 | `connexion refusée` | conteneur arrêté ou port fermé | `docker compose ps`, `ufw allow 8080/tcp` |
 
 ### 401 : « Lecture impossible (HTTP 401) »

@@ -24,6 +24,9 @@ Endpoints :
 * ``PUT  /`` et ``PUT /backup``  → enregistre l'enveloppe brute (ou un rapport
   PDF, voir plus bas).
 * ``GET  /health``               → état + utilisateur authentifié.
+* ``GET  /folders``              → dossiers nominatifs disponibles (noms et
+  dates seulement) : AKIBA retrouve ainsi seul le dossier d'une personne lors
+  d'une restauration sur un appareil neuf, sans lui demander son nom.
 * ``GET  /ping``                 → vivacité, sans jeton (healthcheck Docker).
 
 Rapports PDF (facultatif, envoyés par AKIBA depuis « Profil → Rapport
@@ -58,7 +61,7 @@ AKIBA_FORMAT = "akiba-backup"
 PDF_FORMAT = "pdf-base64"
 MAX_BODY_BYTES = 32 * 1024 * 1024
 
-app = FastAPI(title="AKIBA Backup Server", version="2.0.0")
+app = FastAPI(title="AKIBA Backup Server", version="2.1.0")
 
 _UNSAFE = re.compile(r"[^A-Za-z0-9_-]+")
 
@@ -318,6 +321,48 @@ async def health(authorization: str | None = Header(None)) -> dict[str, object]:
         "report_bytes": report.stat().st_size if report.is_file() else 0,
         "format": AKIBA_FORMAT,
     }
+
+
+@app.get("/folders")
+@app.get("/users")
+async def list_folders(authorization: str | None = Header(None)) -> dict[str, object]:
+    """Dossiers nominatifs existants : noms et dates, jamais le contenu.
+
+    Sur un appareil neuf, l'application ne connaît encore ni prénom ni nom :
+    cette liste lui permet de retrouver le dossier de la personne puis de
+    restaurer sa sauvegarde sans lui demander de le saisir. Le nom du dossier
+    est déjà visible dans l'arborescence du serveur, cette route n'expose donc
+    aucune donnée financière supplémentaire.
+
+    Un jeton dédié à une personne (``USER_TOKENS``) n'annonce que son propre
+    dossier ; le jeton partagé annonce les dossiers du foyer, le plus récent
+    d'abord, pour que AKIBA puisse proposer le bon.
+    """
+    user = authenticate(authorization)
+    folders: list[dict[str, object]] = []
+    if DATA_DIR.is_dir():
+        for folder in DATA_DIR.iterdir():
+            if not folder.is_dir() or folder.name.startswith("."):
+                continue
+            if folder.name == DEFAULT_USER:
+                continue
+            latest = folder / LATEST_NAME
+            if not latest.is_file():
+                continue
+            stat = latest.stat()
+            folders.append(
+                {
+                    "name": folder.name,
+                    "bytes": stat.st_size,
+                    "updated_at": datetime.fromtimestamp(
+                        stat.st_mtime, timezone.utc
+                    ).isoformat(),
+                }
+            )
+    folders.sort(key=lambda item: str(item["updated_at"]), reverse=True)
+    if user != DEFAULT_USER:
+        folders = [item for item in folders if item["name"] == user]
+    return {"status": "ok", "user": user, "folders": folders}
 
 
 @app.get("/")

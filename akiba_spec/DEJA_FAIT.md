@@ -2389,3 +2389,43 @@ interrogé : `PUT` sauvegarde → `mamadou/latest.json`, `PUT` rapport →
 `mamadou/reports/report_*.pdf`, `GET /report` → `200 application/pdf` commençant
 par `%PDF`, `GET /backup` toujours l'enveloppe intacte, second nom → `404`,
 format inconnu → `400`, `/health` → `report_available: true`.
+
+## Étape 42 — Nom du dossier et identité restaurés sans aucune saisie
+
+**Signalement** : le champ « Nom du dossier sur le serveur » de l'étape 2
+(Profil → Sauvegardes → Home Lab) demandait à la personne de taper ce que
+l'application savait déjà. Et à la restauration sur un appareil neuf, ni le
+dossier ni le prénom/nom n'étaient retrouvés seuls.
+
+- **Champ retiré** : `_labUser` et son texte d'aide disparaissent de
+  `backup_center.dart`, ainsi que le paramètre `user` de
+  `HomeLabSetup.activateToken`. `labFolderName()` ne lit plus qu'un dossier
+  *mémorisé* (`lab_user`, rempli automatiquement) puis le prénom + nom du
+  profil : `JETON:prénom_nom`, sans intervention.
+- **Découverte du dossier à la restauration** : nouvelle route serveur
+  `GET /folders` (alias `/users`) qui annonce les dossiers nominatifs (nom,
+  taille, date), jamais leur contenu ; `BackupService.listRemoteFolders()` la
+  lit. `LocalRestorePage` construit ses candidats `JETON:<dossier>` dans l'ordre :
+  dossier du profil, sinon dossiers annoncés par le serveur, puis `JETON` seul
+  (`default/`, anciennes sauvegardes). Un jeton dédié (`USER_TOKENS`) n'annonce
+  que son propre dossier.
+- **Ambiguïté levée par le code** : si plusieurs dossiers nominatifs existent,
+  `BackupService.opensWithCode()` vérifie sans rien écrire que le code à
+  4 chiffres ouvre l'enveloppe ; seule la bonne est restaurée.
+- **Prénom et nom récupérés automatiquement** : après restauration,
+  `settings.load()` relit le profil contenu dans la sauvegarde, puis
+  `labProfileFromFolder()` complète les champs vides depuis le nom du dossier
+  (`Akouvi_Kossi` → « Akouvi », « Kossi »). Le dossier retenu est mémorisé dans
+  `lab_user` pour que les sauvegardes suivantes y retournent.
+- **Documentation** : `README.md` (section 8 : nom automatique, route
+  `/folders` ; section 9 : restauration sur appareil neuf ; dépannage),
+  `config_serveur/README_INSTALLATION.md` (plus de champ « nom de dossier »,
+  tests `/folders`, dépannage), `commandes_activation.txt` (test `/folders`),
+  `akiba_spec/RESTE_A_FAIRE.md`.
+
+**Vérifications** : `flutter analyze` → « No issues found! » ; 19 tests verts sur
+`test/lab_user_folder_test.dart` (6, dont `labProfileFromFolder`),
+`test/onboarding_local_restore_test.dart` (4, dont « appareil neuf : le dossier
+et le nom viennent du serveur »), `test/home_lab_setup_test.dart` (7) et
+`test/auto_backup_test.dart` (2). Reste à confirmer sur le téléphone et sur le
+serveur de la box (`docker compose up -d --build`).

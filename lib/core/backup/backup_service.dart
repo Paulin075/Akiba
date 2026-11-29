@@ -431,6 +431,26 @@ class BackupService {
     }
   }
 
+  /// Vrai si ce code à 4 chiffres ouvre l'enveloppe, sans rien restaurer.
+  ///
+  /// Sert à reconnaître la sauvegarde de cette personne quand plusieurs
+  /// dossiers nominatifs existent sur le serveur : le code est la seule
+  /// preuve d'appartenance disponible avant toute écriture.
+  Future<bool> opensWithCode(
+    Map<String, dynamic> envelope,
+    String code,
+  ) async {
+    final String backupCode = normalizeBackupCode(code);
+    if (!isValidBackupCode(backupCode)) return false;
+    try {
+      await decryptEnvelope(envelope, code: backupCode);
+      return true;
+    } on BackupException catch (error) {
+      if (error.codeWrong || error.codeRequired) return false;
+      rethrow;
+    }
+  }
+
   // -------------------------------------------------------------- Restaurer
 
   /// Restaure le contenu d'une enveloppe, sans jamais supprimer de données
@@ -770,6 +790,69 @@ class BackupService {
         'Connexion interrompue (${error.message}) : vérifiez l’adresse et le '
         'port du serveur.',
       );
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  /// Dossiers nominatifs présents sur le serveur, du plus récent au plus
+  /// ancien (`Akouvi_Kossi`, ...).
+  ///
+  /// Sert à retrouver **seul** le dossier d'une personne lors d'une
+  /// restauration sur un appareil neuf : sans cette liste, le client devrait
+  /// connaître le nom avant de pouvoir télécharger quoi que ce soit. Aucun
+  /// contenu de sauvegarde n'est exposé, seulement les noms de dossiers.
+  /// Un serveur plus ancien ne connaît pas la route (404/405) : la liste est
+  /// vide et la restauration garde son comportement d'avant (`default/`).
+  Future<List<String>> listRemoteFolders({
+    required String url,
+    required String token,
+  }) async {
+    final Uri base = _checkedUri(url);
+    final Uri uri = base.replace(path: '/folders', query: null, fragment: null);
+    final HttpClient client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 12);
+    try {
+      final HttpClientRequest request = await client.getUrl(uri);
+      if (token.trim().isNotEmpty) {
+        request.headers.set('Authorization', 'Bearer ${token.trim()}');
+      }
+      request.headers.set('Accept', 'application/json');
+      final HttpClientResponse response = await request.close().timeout(
+        const Duration(seconds: 20),
+      );
+      final String body = await _readBody(response, maxBytes: 65536);
+      final int status = response.statusCode;
+      if (status == 404 || status == 405 || status == 501) {
+        return const <String>[];
+      }
+      if (status == 401 || status == 403) {
+        throw BackupException(
+          _accessMessage(status, serverDetail(body, secret: token)),
+        );
+      }
+      if (status < 200 || status >= 300 || body.trim().isEmpty) {
+        return const <String>[];
+      }
+      final Object? decoded = jsonDecode(body);
+      if (decoded is! Map) return const <String>[];
+      final Object? raw = decoded['folders'];
+      if (raw is! List) return const <String>[];
+      return <String>[
+        for (final Object? item in raw)
+          if (item is Map && item['name'] is String)
+            (item['name'] as String).trim(),
+      ].where((String name) => name.isNotEmpty && name != 'default').toList();
+    } on BackupException {
+      rethrow;
+    } on FormatException {
+      return const <String>[];
+    } on SocketException {
+      throw const BackupException(
+        'Serveur injoignable : vérifiez l’adresse et le Wi-Fi.',
+      );
+    } on TimeoutException {
+      throw const BackupException('Le serveur n’a pas répondu à temps.');
     } finally {
       client.close(force: true);
     }

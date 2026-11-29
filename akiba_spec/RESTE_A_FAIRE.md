@@ -709,12 +709,22 @@ Reste ouvert : rendu visuel de la transition et des messages non observé sur ap
 
 ### Etape 41 - Dossier par personne sur le serveur et rapports PDF (29/11/2026)
 
-- Fait : le jeton envoye au serveur porte le nom de la personne (`JETON:nom`) : reglage `lab_user` (« Nom du dossier sur le serveur ») dans Profil → Sauvegardes → Home Lab, repli sur prenom + nom du profil, saisie manuelle `JETON:nom` respectee. Applique au test de communication, a la sauvegarde manuelle, a la sauvegarde automatique, au rapport PDF, a la suppression de compte et a la restauration depuis l'onboarding.
+- Fait : le jeton envoye au serveur porte le nom de la personne (`JETON:nom`), deduit du prenom et du nom du profil — **aucun champ a remplir** (le champ « Nom du dossier sur le serveur » a ete retire le 29/11/2026, voir Etape 42). Applique au test de communication, a la sauvegarde manuelle, a la sauvegarde automatique, au rapport PDF, a la suppression de compte et a la restauration depuis l'onboarding.
 - Fait : repli `default/` conserve a la restauration (`fallbackToken`) : les sauvegardes anterieures au nom de dossier restent retrouvables sur un appareil neuf.
 - Fait : le serveur accepte les rapports PDF (`format: pdf-base64`) sur `/`, `/backup`, `/report` ; le PDF va dans `<nom>/reports/` et **n'ecrase jamais** `latest.json`. `GET /report` rend le dernier PDF.
 - Fait : `ReportScheduler.sendToHomeLab` renvoie le motif exact de l'echec ; l'application ne dit plus « Home Lab injoignable » quand le serveur repond 400.
 - Fait : `README.md` detaille a la racine ; `config_serveur/README_INSTALLATION.md` et `commandes_activation.txt` mis a jour (arborescence `reports/`, nom automatique, mise en ligne publique HTTPS, depannage).
-- Verifie : `flutter analyze` sans issue ; `test/lab_user_folder_test.dart` (5 tests) ; `test/onboarding_local_restore_test.dart` aligne sur le jeton suffixe ; serveur lance localement (8099) et interroge : dossier `mamadou/`, rapport `reports/`, `GET /report` = `%PDF`, sauvegarde intacte, second nom = 404, format inconnu = 400.
+- Verifie : `flutter analyze` sans issue ; `test/lab_user_folder_test.dart` (6 tests) ; `test/onboarding_local_restore_test.dart` (4 tests) ; serveur lance localement (8099) et interroge : dossier `mamadou/`, rapport `reports/`, `GET /report` = `%PDF`, sauvegarde intacte, second nom = 404, format inconnu = 400, `GET /folders` = liste des noms.
 - Reste a verifier sur telephone : envoi reel du rapport vers `192.168.1.99:8080` (le serveur doit recevoir `main.py` mis a jour : `docker compose up -d --build`), et creation du dossier nominatif apres la premiere sauvegarde.
 - Reste a faire si voulu : route `DELETE` cote serveur (la suppression de compte signale aujourd'hui le serveur comme « non joignable » puisque la methode n'existe pas), et purge automatique des dossiers inactifs.
 - Reste a faire si voulu : lecture de la boite de reception SMS (retrouver un message dont la notification ET l'ouverture de l'app ont ete manquees).
+
+### Etape 42 - Nom du dossier et identite restaures sans saisie (29/11/2026)
+
+- Fait : champ « Nom du dossier sur le serveur » **retire** de Profil → Sauvegardes → Home Lab (et paramètre `user` de `HomeLabSetup.activateToken`). Le nom du dossier vient du prenom + nom du profil, memorise automatiquement dans `lab_user`.
+- Fait : route serveur `GET /folders` (alias `/users`) qui annonce les dossiers nominatifs (nom, taille, date) sans leur contenu ; `BackupService.listRemoteFolders()`. Un jeton dedie n'annonce que son propre dossier.
+- Fait : la restauration depuis l'onboarding retrouve seul le dossier (`JETON:<dossier>`), puis le code a 4 chiffres tranche si plusieurs dossiers existent (`BackupService.opensWithCode`). Repli `default/` conserve.
+- Fait : prenom et nom recuperes automatiquement apres restauration (`settings.load()` puis `labProfileFromFolder()`), et dossier retenu memorise pour les sauvegardes suivantes.
+- Fait : docs mises a jour (`README.md`, `config_serveur/README_INSTALLATION.md`, `config_serveur/commandes_activation.txt`, ce fichier, `DEJA_FAIT.md` Etape 42).
+- Verifie : `flutter analyze` sans issue ; 19 tests verts (`lab_user_folder_test` 6, `onboarding_local_restore_test` 4, `home_lab_setup_test` 7, `auto_backup_test` 2) ; serveur relance localement : `GET /folders` liste `mamadou` sans contenu, `GET /` inchange.
+- Reste a verifier sur telephone / box : `main.py` doit etre recopie sur la box puis `docker compose up -d --build` (sinon `/folders` repond 404 et la restauration garde l'ancien comportement) ; creation du dossier nominatif sans saisie ; restauration reelle sur un appareil neuf.

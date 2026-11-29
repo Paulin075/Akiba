@@ -16,6 +16,7 @@ void main() {
     required LocalBackupRestorer restorer,
     required InMemoryLabTokenStore tokens,
     required VoidCallback onRestored,
+    LabFoldersFetcher? foldersFetcher,
   }) async {
     store = SimulationAkibaStore();
     settings = AkibaSettings(store);
@@ -30,6 +31,7 @@ void main() {
           tokens: tokens,
           fetcher: fetcher,
           restorer: restorer,
+          foldersFetcher: foldersFetcher,
         ),
       ),
     );
@@ -83,6 +85,54 @@ void main() {
     expect(restored, 1);
     expect(find.textContaining('Restauration terminée'), findsOneWidget);
     expect(find.text('Continuer'), findsOneWidget);
+  });
+
+  testWidgets('appareil neuf : le dossier et le nom viennent du serveur', (
+    WidgetTester tester,
+  ) async {
+    final InMemoryLabTokenStore tokens = InMemoryLabTokenStore();
+    String? fetchedToken;
+    int restored = 0;
+    final Map<String, dynamic> envelope = <String, dynamic>{
+      'createdAt': '2026-11-20T10:00:00Z',
+      'counts': <String, int>{'transactions': 7, 'accounts': 2},
+    };
+
+    await mount(
+      tester,
+      tokens: tokens,
+      onRestored: () => restored++,
+      fetcher: (String url, String token) async {
+        fetchedToken = token;
+        return token == 'jeton-test:Akouvi_Kossi' ? envelope : null;
+      },
+      restorer: (Map<String, dynamic> _) async => <String, int>{
+        'transactions': 7,
+        'accounts': 2,
+      },
+      foldersFetcher: (String url, String token) async => <String>[
+        'Akouvi_Kossi',
+      ],
+    );
+
+    // Appareil neuf : aucun prénom ni nom dans le profil.
+    await settings.set('first_name', '');
+    await settings.set('last_name', '');
+
+    await tester.enterText(find.byType(TextField).at(0), '192.168.1.20:8080');
+    await tester.enterText(find.byType(TextField).at(1), 'jeton-test');
+    final Finder action = find.text('Rechercher et restaurer');
+    await tester.ensureVisible(action);
+    await tester.tap(action);
+    await tester.pumpAndSettle();
+
+    // Le dossier nominatif annoncé par le serveur est utilisé directement.
+    expect(fetchedToken, 'jeton-test:Akouvi_Kossi');
+    expect(settings.raw('lab_user'), 'Akouvi_Kossi');
+    // Prénom et nom récupérés automatiquement depuis le dossier du serveur.
+    expect(settings.firstName, 'Akouvi');
+    expect(settings.lastName, 'Kossi');
+    expect(restored, 1);
   });
 
   testWidgets('un serveur sans sauvegarde laisse continuer sans restaurer', (

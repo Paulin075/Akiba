@@ -63,18 +63,39 @@ class InMemoryLabTokenStore implements LabTokenStore {
 
 /// Nom du dossier de cette personne sur le serveur de sauvegarde.
 ///
-/// Ordre de préférence : le réglage `lab_user` (choisi dans « Serveur de
-/// sauvegarde »), puis le prénom et le nom du profil. Vide si rien n'est
-/// connu : le serveur range alors la sauvegarde dans `default/`.
+/// **Aucune saisie** : le nom est déduit automatiquement, d'abord du dossier
+/// déjà utilisé par cette personne (`lab_user`, mémorisé à la restauration ou
+/// à la première sauvegarde), sinon du prénom et du nom du profil. Vide si
+/// rien n'est encore connu : le serveur range alors dans `default/`, et AKIBA
+/// retrouve le dossier nominatif à la restauration suivante.
 String labFolderName(AkibaSettings settings) {
-  final String explicit = settings.raw('lab_user').trim();
-  if (explicit.isNotEmpty) return explicit;
+  final String remembered = settings.raw('lab_user').trim();
+  if (remembered.isNotEmpty) return remembered;
   final String first = settings.raw('first_name').trim();
   final String last = settings.raw('last_name').trim();
   return <String>[
     first,
     last,
   ].where((String part) => part.isNotEmpty).join('_');
+}
+
+/// Prénom et nom reconstitués depuis un dossier nominatif du serveur.
+///
+/// `Akouvi_Kossi` → `['Akouvi', 'Kossi']`, `Akouvi` → `['Akouvi', '']`,
+/// `default` → `['', '']`. C'est ce qui permet de retrouver le prénom et le
+/// nom sans rien demander : le dossier du serveur les porte déjà.
+List<String> labProfileFromFolder(String folder) {
+  final String cleaned = folder.trim();
+  if (cleaned.isEmpty || cleaned == 'default') {
+    return const <String>['', ''];
+  }
+  final List<String> parts = cleaned
+      .split(RegExp(r'[_\-\s]+'))
+      .where((String part) => part.isNotEmpty)
+      .toList();
+  if (parts.isEmpty) return const <String>['', ''];
+  if (parts.length == 1) return <String>[parts.first, ''];
+  return <String>[parts.first, parts.sublist(1).join(' ')];
 }
 
 /// Jeton réellement envoyé au serveur : `JETON:nom`.
@@ -246,7 +267,6 @@ class HomeLabSetup {
   Future<HomeLabSetupResult> activateToken(
     String rawToken, {
     String code = '',
-    String user = '',
   }) async {
     final String token = rawToken.trim();
     if (token.isEmpty) {
@@ -261,10 +281,9 @@ class HomeLabSetup {
         step: HomeLabStep.address,
       );
     }
-    // Le nom du dossier est retenu avant le test : le serveur répond alors
-    // pour `JETON:nom`, exactement le dossier qui recevra la sauvegarde.
-    final String folder = user.trim();
-    if (folder.isNotEmpty) await settings.set('lab_user', folder);
+    // Le nom du dossier est déduit du profil, sans rien demander : le serveur
+    // répond alors pour `JETON:nom`, exactement le dossier qui recevra la
+    // sauvegarde.
     final HomeLabProbe probe = await service.probeRemote(
       url: _url,
       token: labBearerToken(token, settings),

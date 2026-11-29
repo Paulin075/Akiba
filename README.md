@@ -221,10 +221,12 @@ data/backups/<nom>/
     └── report_20261129T140856Z.pdf
 ```
 
-**Le nom vient de l'application** : elle envoie `Authorization: Bearer
-JETON:nom`, où `nom` est le réglage « Nom du dossier » (ou, à défaut, le prénom
-et le nom du profil). Sans nom, tout tombe dans `data/backups/default/` — et
-les sauvegardes de plusieurs personnes s'écrasent : c'est le piège à éviter.
+**Le nom est déduit automatiquement** : l'application envoie `Authorization:
+Bearer JETON:prénom_nom`, construit à partir du prénom et du nom du profil.
+Aucune saisie n'est demandée. Un appareil neuf retrouve seul son dossier grâce
+à `GET /folders`, et le prénom/nom du profil sont restaurés puis complétés
+depuis le nom du dossier. Sans nom connu, tout tombe dans
+`data/backups/default/` — les sauvegardes de plusieurs personnes s'y écrasent.
 
 ### Démarrage rapide
 
@@ -247,14 +249,16 @@ Commandes prêtes à copier :
 | --- | --- | --- |
 | `GET` | `/ping` | Vivacité, sans jeton (healthcheck Docker) |
 | `GET` | `/health` | État, nom d'utilisateur reconnu, présence d'une sauvegarde et d'un rapport |
+| `GET` | `/folders` | Dossiers nominatifs existants (noms et dates seulement) : permet de retrouver seul son dossier à la restauration |
 | `GET` | `/` ou `/backup` | Dernière enveloppe chiffrée (`404` s'il n'y en a aucune) |
 | `PUT` | `/` ou `/backup` | Enregistre l'enveloppe — ou un rapport PDF (`format: pdf-base64`) |
 | `PUT` | `/report` | Enregistre un rapport PDF dans `<nom>/reports/` |
 | `GET` | `/report` | Dernier rapport PDF (`application/pdf`) |
 
 Dans l'application : **Profil → Sauvegardes → Centre de sauvegarde →
-Home Lab**, champ *Adresse* (`192.168.1.50:8080`), *Jeton*, *Nom du dossier*,
-puis un **code à 4 chiffres** qui protège la sauvegarde du serveur.
+Home Lab**, champ *Adresse* (`192.168.1.50:8080`), *Jeton*, puis un **code à
+4 chiffres** qui protège la sauvegarde du serveur. Le nom du dossier, lui, n'est
+jamais saisi : il vient du profil.
 
 ---
 
@@ -272,8 +276,12 @@ puis un **code à 4 chiffres** qui protège la sauvegarde du serveur.
   liens orphelins (un mouvement dont le coffre a disparu n'empêche plus la
   restauration).
 - Sur un **appareil neuf**, deux chemins : compte Google, ou adresse + jeton +
-  code à 4 chiffres du serveur personnel. Les sauvegardes antérieures au nom de
-  dossier (restées dans `default/`) sont retrouvées automatiquement.
+  code à 4 chiffres du serveur personnel. AKIBA y retrouve **seul** le dossier
+  de la personne (`GET /folders`), puis son prénom et son nom : le profil est
+  restauré depuis la sauvegarde et complété depuis le nom du dossier, rien à
+  ressaisir. Les sauvegardes antérieures au nom de dossier (restées dans
+  `default/`) sont retrouvées automatiquement. Si plusieurs personnes ont un
+  dossier sur le serveur, le code à 4 chiffres identifie le bon.
 - Code à 4 chiffres oublié = enveloppe non rouvrable. L'application en crée une
   nouvelle avec un nouveau code ; l'ancienne reste sur le serveur, illisible.
 
@@ -318,7 +326,7 @@ Détails et historique des correctifs : `akiba_spec/REVUE_SECURITE.md`.
 | « Serveur injoignable » alors que le serveur tourne | adresse changée (DHCP) ou port occupé | vérifier `curl http://<ip>:8080/ping`, réserver l'IP sur la box |
 | Le port 8080 répond une page inconnue | Apache/PostgreSQL installé sur le PC de dev | choisir un autre port (`8081:8080` dans `docker-compose.yml`) |
 | `401` | jeton différent de `SHARED_TOKEN` | recopier le jeton, puis `docker compose up -d` (un `restart` ne relit pas l'environnement) |
-| Sauvegardes mélangées entre deux personnes | même nom, ou aucun nom (`default/`) | renseigner « Nom du dossier » dans l'application |
+| Sauvegardes mélangées entre deux personnes | même prénom + nom de profil, ou aucun nom (`default/`) | corriger le prénom et le nom dans Profil : le dossier du serveur en découle automatiquement |
 | Rapport PDF absent du serveur | ancien serveur qui refusait `pdf-base64` | mettre à jour `config_serveur/main.py` et recréer le conteneur |
 | `flutter test` : fichier verrouillé `sqlcipher.dll` | processus précédent encore actif | relancer la commande |
 
