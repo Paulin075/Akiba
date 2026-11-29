@@ -104,6 +104,9 @@ class AkibaSettings extends ChangeNotifier {
     'ai_models_cached_at': '',
     'ai_model_priority': '',
     'ai_max_attempts': '3',
+    // Veille des modèles (JSON {identifiant: fin ISO}) : conservée d'un
+    // lancement à l'autre pour ne pas réessayer un modèle qui vient d'échouer.
+    'ai_model_sleeping': '',
   };
 
   bool get loaded => _loaded;

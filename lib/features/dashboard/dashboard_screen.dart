@@ -579,10 +579,25 @@ class _AccountsStrip extends StatelessWidget {
   final bool masked;
   final VoidCallback onOpen;
 
+  /// Supports affichés sur l'accueil, dans cet ordre : le mobile money
+  /// opérationnel d'abord (Flooz, puis Mixx by Yas), l'argent en liquide
+  /// ensuite. La banque n'apparaît plus ici : elle reste dans l'onglet
+  /// Comptes, où tous les supports se gèrent.
+  static const List<AccountBrand> _order = <AccountBrand>[
+    AccountBrand.flooz,
+    AccountBrand.mixxByYas,
+    AccountBrand.liquide,
+  ];
+
   @override
   Widget build(BuildContext context) {
     final AkibaColors c = AkibaColors.of(context);
-    final List<AccountBalance> shown = accounts.take(4).toList(growable: false);
+    final List<AccountBalance> shown = <AccountBalance>[
+      for (final AccountBrand brand in _order)
+        for (final AccountBalance account in accounts)
+          if (account.account.brand == brand)
+            account,
+    ].take(3).toList(growable: false);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -616,6 +631,7 @@ class _AccountsStrip extends StatelessWidget {
                           filterQuality: FilterQuality.medium,
                         ),
                   label: shown[i].account.name,
+
                   onTap: onOpen,
                   caption: AkibaMoney.format(shown[i].balance, masked: masked),
                 ),

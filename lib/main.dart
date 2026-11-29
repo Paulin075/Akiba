@@ -18,6 +18,7 @@ import 'core/profile/profile_photo.dart';
 import 'core/state/akiba_data_revision.dart';
 import 'core/state/akiba_l10n.dart';
 import 'core/state/akiba_settings.dart';
+import 'core/state/ai_sleep_store.dart';
 import 'core/theme/akiba_theme.dart';
 import 'core/widgets/brand_logo.dart';
 import 'data/akiba_store.dart';
@@ -49,6 +50,10 @@ Future<void> main() async {
 
   final AkibaSettings settings = AkibaSettings(store);
   await settings.load();
+
+  // Veille des modèles IA : relue depuis les réglages, donc conservée entre
+  // deux lancements de l'application.
+  SettingsAiSleepStore.attach(settings);
 
   // Sauvegarde automatique : toute écriture métier notifie le coordinateur.
   // Le magasin enveloppé est donné à l'interface ; les réglages gardent le

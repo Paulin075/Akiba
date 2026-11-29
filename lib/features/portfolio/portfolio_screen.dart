@@ -490,8 +490,8 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
           amount: total,
           masked: masked,
           caption:
-              'Un versement sort du compte mais reste à vous : le solde '
-              'disponible ne change pas.',
+              'Un versement sort du compte choisi et reste à vous dans le '
+              'coffre : le solde du compte baisse du montant versé.',
         ),
         const SizedBox(height: AkibaSpacing.xl),
         AkibaSurfaceCard(

@@ -2258,3 +2258,30 @@ d'un vrai message dépend de l'opérateur.
   reste à faire : elle exigerait une requête native sur l'inbox.
 - Tests de téléphone : le mode **Ne pas déranger** était actif, donc les
   notifications sont silencieuses (comportement Android, rien à corriger).
+
+## Étape 38 — Versement d'épargne vérifié, veille IA persistante, accueil resserré
+
+**Versement d'épargne, test réel et réversible sur le téléphone** (SM-G781V) : un
+versement de **1 000 FCFA** depuis **Flooz** (compte présélectionné dans le
+dialogue « Verser au coffre ») fait passer Flooz de **858 300** à **857 300** et
+le coffre de **131 700** à **132 700** ; le total des comptes suit (828 300 →
+827 300) alors que le solde disponible reste à 960 000 (l'argent est déplacé,
+pas dépensé). L'écriture est ensuite **supprimée** par glissement vers la
+gauche sur l'accueil (« Mouvement supprimé ») : Flooz revient à **858 300**, le
+coffre à **131 700**. Captures `screenshots/74` à `86`.
+
+**Bandeau d'épargne corrigé** : l'onglet Épargne et l'onboarding affirmaient
+encore « le solde disponible ne change pas » ; ils disent désormais que le
+montant est prélevé sur le compte choisi et reste dans le coffre.
+
+**M12 — veille des modèles conservée entre deux lancements** : `AiSleepStore`
+(interface dans `core/ai/ai_client.dart`) reçoit l'état de veille au démarrage,
+`SettingsAiSleepStore` (`core/state/ai_sleep_store.dart`) le lit et l'écrit dans
+le réglage chiffré `ai_model_sleeping`, branché par `main.dart`. Un modèle qui a
+échoué deux fois n'est donc plus réessayé à chaque relance. Tests :
+`test/ai_sleep_persistence_test.dart` (relecture par un nouveau client, purge
+d'une veille expirée).
+
+**Accueil — « Mes comptes » resserré** : seuls **Flooz**, **Mixx by Yas** puis
+**Liquide** sont affichés, dans cet ordre (la banque reste dans l'onglet
+Comptes).

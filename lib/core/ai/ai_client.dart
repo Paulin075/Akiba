@@ -146,6 +146,37 @@ class AiCallResult {
   }
 }
 
+/// Mémoire de la veille des modèles, conservée entre deux lancements.
+///
+/// Le client ne dépend d'aucun stockage : l'application branche une
+/// implémentation au démarrage (`AiSleepStore.instance`), les tests en
+/// passent une en mémoire.
+abstract class AiSleepStore {
+  /// Modèles en veille et date de fin (aucune entrée expirée).
+  Map<String, DateTime> read();
+
+  /// Enregistre l'état courant ; jamais bloquant pour l'appelant.
+  void write(Map<String, DateTime> sleeping);
+
+  /// Implémentation utilisée par défaut (branchement tardif possible).
+  static AiSleepStore? instance;
+}
+
+/// Veille gardée en mémoire seulement (tests, avant branchement).
+class MemoryAiSleepStore implements AiSleepStore {
+  final Map<String, DateTime> _sleeping = <String, DateTime>{};
+
+  @override
+  Map<String, DateTime> read() => Map<String, DateTime>.of(_sleeping);
+
+  @override
+  void write(Map<String, DateTime> sleeping) {
+    _sleeping
+      ..clear()
+      ..addAll(sleeping);
+  }
+}
+
 /// Client IA avec cascade de modèles.
 ///
 /// Règles appliquées :
@@ -162,14 +193,21 @@ class AkibaAiClient {
     this.maxAttempts = 3,
     this.cooldown = const Duration(minutes: 10),
     DateTime Function()? now,
+    AiSleepStore? sleepStore,
   }) : models = List<AiModel>.unmodifiable(models),
-       _now = now ?? DateTime.now;
+       _now = now ?? DateTime.now,
+       _sleepStore = sleepStore ?? AiSleepStore.instance {
+    // La veille survit à la fermeture : sans cela, un modèle déjà en échec
+    // était réessayé à chaque lancement et faisait repayar le même délai.
+    _sleepingUntil.addAll(_sleepStore?.read() ?? const <String, DateTime>{});
+  }
 
   final List<AiModel> models;
   final int maxAttempts;
   final Duration cooldown;
   final AiTransport transport;
   final DateTime Function() _now;
+  final AiSleepStore? _sleepStore;
 
   final Map<String, int> _failures = <String, int>{};
   final Map<String, DateTime> _sleepingUntil = <String, DateTime>{};
@@ -180,8 +218,12 @@ class AkibaAiClient {
     if (until.isAfter(_now())) return true;
     _sleepingUntil.remove(modelId);
     _failures.remove(modelId);
+    _persistSleep();
     return false;
   }
+
+  void _persistSleep() =>
+      _sleepStore?.write(Map<String, DateTime>.of(_sleepingUntil));
 
   /// Modèles réellement sollicités, dans l'ordre, sans ceux en veille.
   List<AiModel> get chain =>
@@ -263,7 +305,10 @@ class AkibaAiClient {
   void _registerFailure(String modelId) {
     final int count = (_failures[modelId] ?? 0) + 1;
     _failures[modelId] = count;
-    if (count >= 2) _sleepingUntil[modelId] = _now().add(cooldown);
+    if (count >= 2) {
+      _sleepingUntil[modelId] = _now().add(cooldown);
+      _persistSleep();
+    }
   }
 }
 
