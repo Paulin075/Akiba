@@ -2198,7 +2198,7 @@ silencieuses et reprenables hors ligne.
 | En-tête d'accueil | Icône de **notification** à la place du bouton d'apparence, pastille rouge « 1 » quand un extrait attend, disparaît après traitement ✅ (captures 06, 43, 44) |
 | Comptes sous les actions rapides | Section « Mes comptes » + « Gérer », tuiles au style des actions rapides, soldes lisibles (Flooz 15 000 FCFA, autres 0) ✅ (capture 41) |
 | Modification directe du solde | Appui sur la somme → dialogue prérempli → écart écrit en « Ajustement » ✅ ; solde du portefeuille et total recalculés ✅ (captures 15, 24, 25) |
-| SMS détecté → modale préremplie | Bouton debug « SMS de test » : Flooz 25 000 (dépôt), Orabank 15 000 (retrait), opérateur, référence et date lus ✅ (captures 28, 30) |
+| SMS détecté → modale préremplie | Injection debug d'un SMS de démonstration (ancien bouton « SMS de test », **depuis retiré de Profil**, voir Étape 40) : Flooz 25 000 (dépôt), Orabank 15 000 (retrait), opérateur, référence et date lus ✅ (captures 28, 30) |
 | Validation → écriture | La saisie rapide s'ouvre préremplie avec le **bon compte** (Orabank coché), note « SMS Orabank · Réf ORB4455 », avertissement de solde insuffisant, puis « Enregistré · Sortie enregistrée » et ligne « SMS Orabank · −15 000 FCFA » ✅ (captures 31-36) |
 | Ignorer | L'extrait quitte la file, aucune écriture, pastille remise à zéro ✅ (captures 29, 44) |
 | Persistance + ouverture automatique | SMS laissé en attente, application tuée (`am force-stop`), relance : **la modale s'ouvre seule** sur l'accueil avec la pastille à 1 ✅ (capture 43) |
@@ -2315,3 +2315,24 @@ sur **192.168.1.99:8080** (`GET /ping` → `{"status":"ok"}`). L'adresse a chang
 (DHCP) : à corriger dans AKIBA, et à réserver côté box pour qu'elle ne bouge
 plus. Attention : le port **8080 du PC de développement est déjà pris par
 Apache (EnterpriseDB)** — y installer le serveur AKIBA répondrait 404.
+
+## Étape 40 — Bouton « SMS de test » retiré de l'écran Profil
+
+**Demande** : « dans les paramètres retire SMS de test ».
+
+**Fait** : la tuile **Profil → SMS** ne propose plus le bouton de débogage
+« SMS de test » (`kDebugMode`), ni la méthode `_injectTestSms`, ni la liste
+`smsTestSamples` (Flooz / Mixx by Yas / Orabank) qui n'existait que pour lui. La
+tuile garde « Relire des SMS », « Activer la détection » et les explications ;
+les réglages d'autorisation et la file chiffrée sont inchangés.
+
+Le banc d'essai **application fermée** (`DebugSmsReceiver`, déclaré uniquement
+dans `src/debug/AndroidManifest.xml` et piloté par `adb`) reste en place : il ne
+s'affiche jamais dans l'interface et c'est lui qui documente le vrai parcours.
+`akiba_spec/tester_detection_sms.md` est réorganisé en conséquence : méthode 1 =
+banc d'essai `adb` (application fermée), méthode 2 = émulateur, méthode 3 = vrai
+SMS.
+
+**Vérification** : `flutter analyze` → « No issues found! » ; APK debug
+reconstruit et installé sur le SM-G781V pour contrôler l'écran Profil.
+Commit `f003b22`, poussé sur `main`.
