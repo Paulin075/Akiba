@@ -164,7 +164,7 @@ class AutoBackupCoordinator {
                   );
               await _service.putRemote(
                 url: settings.labUrl.trim(),
-                token: token,
+                token: labBearerToken(token, settings),
                 envelope: envelope,
               );
           }

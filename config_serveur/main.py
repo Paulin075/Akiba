@@ -21,13 +21,21 @@ Compatibilité : si ni ``SHARED_TOKEN`` ni ``USER_TOKENS`` ne sont définis,
 Endpoints :
 
 * ``GET  /`` et ``GET /backup``  → dernière enveloppe brute, **404** si vide.
-* ``PUT  /`` et ``PUT /backup``  → enregistre l'enveloppe brute.
+* ``PUT  /`` et ``PUT /backup``  → enregistre l'enveloppe brute (ou un rapport
+  PDF, voir plus bas).
 * ``GET  /health``               → état + utilisateur authentifié.
 * ``GET  /ping``                 → vivacité, sans jeton (healthcheck Docker).
+
+Rapports PDF (facultatif, envoyés par AKIBA depuis « Profil → Rapport
+mensuel ») : ``PUT /`` (ou ``PUT /report``) avec ``format: pdf-base64`` et le
+PDF encodé dans ``data`` range le fichier dans ``<utilisateur>/reports/`` ;
+``GET /report`` rend le dernier PDF. Un rapport **n'écrase jamais** la
+sauvegarde ``latest.json`` : les deux vivent côte à côte.
 """
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import re
@@ -42,8 +50,12 @@ from fastapi.responses import Response
 DATA_DIR = Path(os.getenv("BACKUP_DIR", "/data/backups"))
 LATEST_NAME = "latest.json"
 HISTORY_NAME = "history"
+REPORTS_NAME = "reports"
+REPORT_LATEST = "latest.pdf"
 MAX_HISTORY = 30
+MAX_REPORTS = 20
 AKIBA_FORMAT = "akiba-backup"
+PDF_FORMAT = "pdf-base64"
 MAX_BODY_BYTES = 32 * 1024 * 1024
 
 app = FastAPI(title="AKIBA Backup Server", version="2.0.0")
@@ -199,17 +211,68 @@ def _write_atomic(target: Path, data: bytes) -> None:
     os.replace(temporary, target)
 
 
-def _prune_history(folder: Path) -> None:
+def _prune(folder: Path, keep: int) -> None:
+    """Garde les ``keep`` fichiers les plus récents, supprime les autres."""
     if not folder.is_dir():
         return
     files = [item for item in folder.iterdir() if item.is_file()]
     files.sort(key=lambda item: item.stat().st_mtime)
-    while len(files) > MAX_HISTORY:
+    while len(files) > keep:
         oldest = files.pop(0)
         try:
             oldest.unlink()
         except OSError:
             pass
+
+
+def _prune_history(folder: Path) -> None:
+    _prune(folder, MAX_HISTORY)
+
+
+def save_report(user: str, payload: dict) -> dict[str, object]:
+    """Range le PDF du rapport mensuel dans ``<utilisateur>/reports/``.
+
+    Le rapport est **separé** de la sauvegarde : il ne touche ni
+    ``latest.json`` ni ``history/``, sinon un rapport de 200 Ko remplacerait
+    les données chiffrées (et AKIBA refuserait ensuite de les restaurer).
+    """
+    raw = payload.get("data")
+    if not isinstance(raw, str) or not raw.strip():
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "PDF absent : le champ « data » doit contenir le rapport "
+                "encodé en base64."
+            ),
+        )
+    try:
+        data = base64.b64decode(raw, validate=True)
+    except (ValueError, TypeError):
+        raise HTTPException(
+            status_code=400,
+            detail="Le champ « data » n'est pas du base64 valide.",
+        )
+    if not data.startswith(b"%PDF"):
+        raise HTTPException(
+            status_code=400,
+            detail="Ce fichier n'est pas un PDF (en-tête %PDF absent).",
+        )
+    if len(data) > MAX_BODY_BYTES:
+        raise HTTPException(status_code=413, detail="Rapport trop volumineux.")
+
+    folder = user_dir(user) / REPORTS_NAME
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    name = f"report_{stamp}.pdf"
+    _write_atomic(folder / name, data)
+    _write_atomic(folder / REPORT_LATEST, data)
+    _prune(folder, MAX_REPORTS)
+    return {
+        "status": "success",
+        "user": user,
+        "bytes_saved": len(data),
+        "file": f"{REPORTS_NAME}/{name}",
+        "saved_at": datetime.now(timezone.utc).isoformat(),
+    }
 
 
 def migrate_legacy_backup() -> None:
@@ -241,14 +304,18 @@ async def ping() -> dict[str, str]:
 @app.get("/health")
 async def health(authorization: str | None = Header(None)) -> dict[str, object]:
     user = authenticate(authorization)
-    latest = user_dir(user) / LATEST_NAME
+    folder = user_dir(user)
+    latest = folder / LATEST_NAME
     size = latest.stat().st_size if latest.is_file() else 0
+    report = folder / REPORTS_NAME / REPORT_LATEST
     return {
         "status": "ok",
         "user": user,
         "shared_token": bool(SHARED_TOKEN),
         "backup_available": latest.is_file(),
         "backup_bytes": size,
+        "report_available": report.is_file(),
+        "report_bytes": report.stat().st_size if report.is_file() else 0,
         "format": AKIBA_FORMAT,
     }
 
@@ -296,10 +363,22 @@ async def put_backup(
             status_code=400,
             detail="Le corps n'est pas un JSON valide.",
         )
-    if not isinstance(payload, dict) or payload.get("format") != AKIBA_FORMAT:
+    if not isinstance(payload, dict):
         raise HTTPException(
             status_code=400,
-            detail="Ce JSON n'est pas une enveloppe de sauvegarde AKIBA.",
+            detail="Le corps n'est pas un objet JSON.",
+        )
+    # Un rapport PDF arrive par le même chemin : on le range à part, sans
+    # jamais écraser la sauvegarde chiffrée.
+    if payload.get("format") == PDF_FORMAT:
+        return save_report(user, payload)
+    if payload.get("format") != AKIBA_FORMAT:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "Ce JSON n'est pas une enveloppe de sauvegarde AKIBA "
+                "(format attendu : akiba-backup ou pdf-base64)."
+            ),
         )
 
     folder = user_dir(user)
@@ -318,3 +397,51 @@ async def put_backup(
         "bytes_saved": len(body),
         "saved_at": datetime.now(timezone.utc).isoformat(),
     }
+
+
+@app.put("/report")
+@app.put("/reports")
+async def put_report(
+    request: Request,
+    authorization: str | None = Header(None),
+) -> dict[str, object]:
+    """Rapport mensuel PDF (base64) : rangé à part, jamais dans latest.json."""
+    user = authenticate(authorization)
+    body = await request.body()
+    if not body:
+        raise HTTPException(status_code=400, detail="Rapport vide.")
+    if len(body) > MAX_BODY_BYTES:
+        raise HTTPException(status_code=413, detail="Rapport trop volumineux.")
+    try:
+        payload = json.loads(body)
+    except (ValueError, UnicodeDecodeError):
+        raise HTTPException(
+            status_code=400,
+            detail="Le corps n'est pas un JSON valide.",
+        )
+    if not isinstance(payload, dict):
+        raise HTTPException(
+            status_code=400,
+            detail="Le corps n'est pas un objet JSON.",
+        )
+    return save_report(user, payload)
+
+
+@app.get("/report")
+async def get_report(authorization: str | None = Header(None)) -> Response:
+    """Dernier rapport PDF de cet utilisateur (404 s'il n'y en a aucun)."""
+    user = authenticate(authorization)
+    path = user_dir(user) / REPORTS_NAME / REPORT_LATEST
+    if not path.is_file():
+        raise HTTPException(
+            status_code=404,
+            detail="Aucun rapport pour cet utilisateur.",
+        )
+    return Response(
+        content=path.read_bytes(),
+        media_type="application/pdf",
+        headers={
+            "X-Akiba-Report-User": user,
+            "Cache-Control": "no-store",
+        },
+    )

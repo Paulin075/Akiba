@@ -82,6 +82,33 @@ curl -i -H "Authorization: Bearer $TOKEN2" http://127.0.0.1:8080/backup
 sudo ls -l /DATA/AppData/akiba-backup/data/backups/
 
 # ---------------------------------------------------------------------
+# 6 bis. Vérifier l'envoi d'un rapport PDF (Profil → Rapport mensuel)
+# ---------------------------------------------------------------------
+python3 - <<'PY' > /tmp/rapport.json
+import base64, json
+pdf = b"%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n"
+print(json.dumps({"kind": "akiba_report", "format": "pdf-base64",
+                  "data": base64.b64encode(pdf).decode()}))
+PY
+curl -s -X PUT -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  --data-binary @/tmp/rapport.json http://127.0.0.1:8080/report
+# -> {"status":"success","file":"reports/report_....pdf"}
+curl -s -o /tmp/recu.pdf -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8080/report
+head -c 5 /tmp/recu.pdf; echo   # -> %PDF-
+ls -l /DATA/AppData/akiba-backup/data/backups/mamadou/reports/
+# Le rapport ne touche jamais latest.json : la sauvegarde chiffrée reste lisible.
+
+# ---------------------------------------------------------------------
+# 6 ter. Mise en ligne publique (facultatif)
+# ---------------------------------------------------------------------
+# Ne JAMAIS exposer le port 8080 en HTTP sur Internet : le jeton circule à
+# chaque requête. Utilisez HTTPS (Caddy) et gardez 8080 sur 127.0.0.1 :
+#   /etc/caddy/Caddyfile :  akiba.example.com { reverse_proxy 127.0.0.1:8080 }
+#   docker-compose.yml   :  ports: - "127.0.0.1:8080:8080"
+# Dans AKIBA, l'adresse devient alors https://akiba.example.com.
+# Détails : README_INSTALLATION.md, section 8.
+
+# ---------------------------------------------------------------------
 # 7. Vérifier le redémarrage automatique (une seule fois)
 # ---------------------------------------------------------------------
 sudo reboot

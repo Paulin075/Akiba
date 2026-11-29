@@ -6,6 +6,9 @@ après le jeton (`JETON:son_nom`) et obtient son propre dossier, donc ses
 propres sauvegardes. Aucune donnée n'est déchiffrée : AKIBA envoie une
 enveloppe AES-256-GCM, le serveur la stocke et la rend telle quelle.
 
+C'est aussi le **paquet de déploiement** : les cinq fichiers ci-dessous suffisent
+sur n'importe quel serveur (VPS, NAS, Raspberry Pi, CasaOS, Ubuntu).
+
 ```
 config_serveur/
 ├── main.py                     # API FastAPI (jeton partagé + dossiers par nom)
@@ -34,8 +37,11 @@ data/
 └── backups/
     ├── mamadou/
     │   ├── latest.json          # dernière enveloppe (lue par AKIBA)
-    │   └── history/             # 30 dernières, horodatées
-    │       └── backup_20261126T101500123456Z.json
+    │   ├── history/             # 30 dernières, horodatées
+    │   │   └── backup_20261126T101500123456Z.json
+    │   └── reports/             # rapports PDF (jamais mélangés au chiffré)
+    │       ├── latest.pdf
+    │       └── report_20261129T140856Z.pdf
     ├── awa/
     │   └── ...
     └── default/                 # sauvegardes envoyées sans nom
@@ -77,6 +83,18 @@ personne**. Le nom ne doit contenir que lettres, chiffres, `-` et `_` (les
 accents et espaces sont remplacés par `_`) ; il devient le nom du dossier sur
 le disque. Un nom est obligatoire pour être vraiment séparé : sans nom, tout
 le monde écrit dans `default`.
+
+> **Depuis AKIBA 1.0.0 (29/11/2026), le nom est ajouté automatiquement.**
+> L'application envoie `Authorization: Bearer JETON:nom`, où `nom` vient du
+> champ **« Nom du dossier sur le serveur »** (Profil → Sauvegardes → Home Lab),
+> ou à défaut du prénom et du nom du profil. Il n'y a donc plus besoin de
+> taper `:son_nom` à la main — la saisie manuelle (`JETON:nom`) reste acceptée
+> et prioritaire. Si plusieurs personnes partagent un téléphone, chacune met
+> son propre nom dans ce champ.
+>
+> Les sauvegardes créées avant cette date sont restées dans `default/` :
+> AKIBA les retrouve (repli automatique à la restauration) et la première
+> sauvegarde nominative crée le nouveau dossier.
 
 Les sauvegardes restent chiffrées **AES-256-GCM** de bout en bout : le serveur
 ne voit que des octets illisibles, et une sauvegarde d'un autre nom ne peut
@@ -177,6 +195,38 @@ sudo ls -l /DATA/AppData/akiba-backup/data/backups/
 Avec un second nom (`TOKEN2="LE_JETON_PARTAGE:awa"`), on doit obtenir `404`
 sur `GET /` : les deux dossiers sont bien indépendants.
 
+### Tester l'envoi d'un rapport PDF
+
+AKIBA envoie le rapport mensuel depuis **Profil → Rapport mensuel** (option
+« Copier vers le Home Lab »). L'API accepte ce rapport sur `/` ou `/report` :
+
+```bash
+# Un petit PDF de test, encodé en base64 dans un JSON
+python3 - <<'PY' > /tmp/rapport.json
+import base64, json
+pdf = b"%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n"
+print(json.dumps({"kind": "akiba_report", "format": "pdf-base64",
+                  "data": base64.b64encode(pdf).decode()}))
+PY
+
+curl -s -X PUT -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  --data-binary @/tmp/rapport.json http://127.0.0.1:8080/report
+# -> {"status":"success",...,"file":"reports/report_20261129T140856Z.pdf"}
+
+curl -s -o /tmp/recu.pdf -H "Authorization: Bearer $TOKEN" \
+  http://127.0.0.1:8080/report
+head -c 5 /tmp/recu.pdf; echo      # -> %PDF-
+sudo ls -l /DATA/AppData/akiba-backup/data/backups/mamadou/reports/
+```
+
+Un rapport **n'écrase jamais** `latest.json` : le PDF va dans `reports/` et la
+sauvegarde chiffrée reste intacte. Un serveur qui répond
+`400 Ce JSON n'est pas une enveloppe de sauvegarde AKIBA` est un serveur
+**ancien** : recopier le nouveau `main.py` puis `docker compose up -d --build`.
+Avant cette version, c'était la cause du message « Home Lab injoignable »
+alors que le serveur répondait très bien.
+
 ## 6. Configuration dans AKIBA
 
 Profil → Sauvegarde → Serveur local (Home Lab) :
@@ -184,7 +234,14 @@ Profil → Sauvegarde → Serveur local (Home Lab) :
 | Champ | Valeur |
 | --- | --- |
 | Adresse | `http://192.168.1.20:8080` (IP du serveur sur le même Wi-Fi) |
-| Jeton | `LE_JETON_PARTAGE:mamadou` (le jeton, puis `:` puis votre nom) |
+| Jeton | `LE_JETON_PARTAGE` (le jeton seul suffit) |
+| Nom du dossier | `mamadou` (ou laisser vide : prénom + nom du profil) |
+| Code de sauvegarde | 4 chiffres, demandés à la restauration |
+
+Le champ **Nom du dossier** est envoyé au serveur sous la forme
+`JETON:nom` : c'est lui qui crée `data/backups/mamadou/`. Écrire directement
+`LE_JETON_PARTAGE:mamadou` dans le champ jeton produit exactement le même
+résultat (la saisie manuelle reste prioritaire).
 
 L'application ajoute `http://` automatiquement si vous saisissez seulement
 `192.168.1.20:8080`. En onboarding, l'écran « Restaurer depuis mon serveur »
@@ -202,7 +259,9 @@ local (`usesCleartextTraffic="true"`).
 | `401` | jeton refusé par le serveur (voir ci-dessous) | corriger le jeton, puis **recréer** le conteneur (`docker compose up -d`) |
 | `404` sur `GET /` | aucune sauvegarde pour ce nom | lancer une sauvegarde depuis AKIBA avec le même `JETON:nom` |
 | Les deux personnes voient la même sauvegarde | même nom après le jeton, ou aucun nom (`default`) | un nom différent par personne |
-| `400 Ce JSON n'est pas une enveloppe…` | corps envoyé par un autre outil | utiliser AKIBA (ou l'exemple ci-dessus) |
+| `400 Ce JSON n'est pas une enveloppe…` | corps envoyé par un autre outil, ou serveur ancien pour un rapport PDF | mettre `main.py` à jour puis `docker compose up -d --build` |
+| Les rapports PDF n'arrivent pas | ancien serveur qui refusait `pdf-base64` | même correction ; le PDF va dans `<nom>/reports/` |
+| Tout le monde écrit dans `default/` | aucun nom de dossier envoyé | renseigner « Nom du dossier » dans AKIBA (ou `JETON:nom`) |
 | `connexion refusée` | conteneur arrêté ou port fermé | `docker compose ps`, `ufw allow 8080/tcp` |
 
 ### 401 : « Lecture impossible (HTTP 401) »
@@ -231,13 +290,56 @@ Les trois pièges rencontrés en pratique :
 Le serveur tolère les guillemets collés autour du jeton (`"abc"`) et les
 espaces de fin de ligne, mais pas une valeur différente.
 
-## 8. Sauvegarde du serveur lui-même
+## 8. Mise en ligne publique (Internet, HTTPS)
+
+Le serveur est prévu pour un usage **local** (Wi-Fi de la maison). Pour
+l'utiliser depuis l'extérieur, ne l'exposez jamais en HTTP : le jeton circule
+dans l'en-tête `Authorization` à chaque requête.
+
+Le plus simple, avec [Caddy](https://caddyserver.com) sur le même serveur
+(certificat automatique) :
+
+```caddyfile
+# /etc/caddy/Caddyfile
+akiba.example.com {
+    reverse_proxy 127.0.0.1:8080
+}
+```
+
+```bash
+sudo systemctl reload caddy
+# puis, dans docker-compose.yml : ports: - "127.0.0.1:8080:8080"
+# (le port n'est alors accessible que depuis le serveur lui-même)
+```
+
+Dans AKIBA, l'adresse devient `https://akiba.example.com` (le certificat doit
+être reconnu par Android : Let's Encrypt l'est).
+
+Recommandations minimales pour un serveur public :
+
+| Point | À faire |
+| --- | --- |
+| Transport | HTTPS obligatoire (Caddy, Traefik ou nginx + certbot) |
+| Jeton | `openssl rand -hex 32`, jamais un mot de passe devinable ; jetons dédiés (`USER_TOKENS`) plutôt que partagé |
+| Port | ne publier que 443 ; le port 8080 reste sur `127.0.0.1` |
+| Accès | pare-feu du fournisseur fermé sauf 22/80/443, SSH par clé |
+| Mises à jour | `docker compose pull && docker compose up -d --build`, image Python à jour |
+| Sauvegarde | copier régulièrement `data/` (enveloppes déjà chiffrées) |
+| Journalisation | uvicorn ne journalise que les codes HTTP : ni jeton, ni contenu |
+| Limites | une seule instance, pas de base de données : volumétrie modeste |
+
+Rappel utile : même si quelqu'un obtenait un jeton et lisait les fichiers, il
+ne pourrait **pas** déchiffrer les enveloppes (clé = compte Google ou code à
+4 chiffres, absents du serveur). Le vrai risque d'un jeton volé est l'écrasement
+d'une sauvegarde par une autre — d'où l'intérêt des jetons dédiés.
+
+## 9. Sauvegarde du serveur lui-même
 
 Les données sont dans `/DATA/AppData/akiba-backup/data`. Copiez ce dossier
 (ou incluez-le dans la sauvegarde CasaOS) : il contient les enveloppes déjà
 chiffrées, inutilisables sans la clé de l'appareil ou le compte Google.
 
-## 7 bis. Code à 4 chiffres de l'application
+## 10. Code à 4 chiffres de l'application
 
 Depuis la version 4 des enveloppes, une sauvegarde envoyée à ce serveur n'est
 plus liée au compte Google : AKIBA demande un **code à 4 chiffres** lors de la

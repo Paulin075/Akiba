@@ -84,7 +84,12 @@ abstract final class ReportScheduler {
   ///
   /// Le corps est un JSON avec le PDF en base64 : le Home Lab n'est jamais un
   /// serveur maître, seulement une copie choisie par la personne.
-  static Future<bool> sendToHomeLab({
+  ///
+  /// Renvoie `null` quand le rapport est arrivé, sinon le **motif** exact de
+  /// l'échec. Un booléen obligeait à afficher « serveur injoignable » même
+  /// quand le serveur répondait « format non reconnu » : l'utilisateur
+  /// cherchait alors une panne de réseau inexistante.
+  static Future<String?> sendToHomeLab({
     required AkibaSettings settings,
     required List<int> pdf,
     BackupService? service,
@@ -92,7 +97,9 @@ abstract final class ReportScheduler {
     String? token,
   }) async {
     final String url = settings.labUrl.trim();
-    if (url.isEmpty) return false;
+    if (url.isEmpty) {
+      return 'aucun serveur de sauvegarde configuré (Profil → Sauvegardes).';
+    }
     // Jeton lu dans le coffre du système, jamais dans les réglages en clair.
     final String bearer = (token ?? '').trim().isNotEmpty
         ? token!.trim()
@@ -100,7 +107,8 @@ abstract final class ReportScheduler {
     try {
       await (service ?? BackupService(settings.store)).putRemote(
         url: url,
-        token: bearer,
+        // Même dossier que la sauvegarde : « JETON:nom du profil ».
+        token: labBearerToken(bearer, settings),
         envelope: <String, dynamic>{
           'kind': 'akiba_report',
           'format': 'pdf-base64',
@@ -108,9 +116,11 @@ abstract final class ReportScheduler {
           'data': base64Encode(pdf),
         },
       );
-      return true;
-    } catch (_) {
-      return false;
+      return null;
+    } on BackupException catch (error) {
+      return error.message;
+    } catch (error) {
+      return 'envoi impossible (${error.runtimeType}).';
     }
   }
 }

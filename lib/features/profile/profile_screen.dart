@@ -444,15 +444,16 @@ class _ProfileScreenState extends State<ProfileScreen>
         DateTime.now().toIso8601String(),
       );
       if (_s.flag('report_home_lab')) {
-        final bool sent = await ReportScheduler.sendToHomeLab(
+        final String? failure = await ReportScheduler.sendToHomeLab(
           settings: _s,
           pdf: bytes,
         );
         _toast(
-          sent
+          failure == null
               ? 'Rapport copié vers le Home Lab.'
-              : 'Home Lab injoignable : le PDF reste disponible.',
-          error: !sent,
+              : 'Rapport non envoyé : $failure Le PDF reste disponible sur '
+                    'cet appareil.',
+          error: failure != null,
         );
       }
       if (mounted) setState(() {});
@@ -1546,9 +1547,10 @@ class _ProfileScreenState extends State<ProfileScreen>
       try {
         final LabTokenStore tokens = const SecureLabTokenStore();
         final String token = await tokens.read();
-        final bool deleted = await BackupService(
-          real,
-        ).deleteRemote(url: labUrl, token: token);
+        final bool deleted = await BackupService(real).deleteRemote(
+          url: labUrl,
+          token: labBearerToken(token, _s),
+        );
         if (!deleted) missed.add('serveur Home Lab');
       } catch (_) {
         missed.add('serveur Home Lab');

@@ -61,6 +61,36 @@ class InMemoryLabTokenStore implements LabTokenStore {
   Future<void> delete() async => _token = '';
 }
 
+/// Nom du dossier de cette personne sur le serveur de sauvegarde.
+///
+/// Ordre de préférence : le réglage `lab_user` (choisi dans « Serveur de
+/// sauvegarde »), puis le prénom et le nom du profil. Vide si rien n'est
+/// connu : le serveur range alors la sauvegarde dans `default/`.
+String labFolderName(AkibaSettings settings) {
+  final String explicit = settings.raw('lab_user').trim();
+  if (explicit.isNotEmpty) return explicit;
+  final String first = settings.raw('first_name').trim();
+  final String last = settings.raw('last_name').trim();
+  return <String>[
+    first,
+    last,
+  ].where((String part) => part.isNotEmpty).join('_');
+}
+
+/// Jeton réellement envoyé au serveur : `JETON:nom`.
+///
+/// Sans ce suffixe, le serveur n'a aucun moyen de distinguer les personnes
+/// d'un même foyer : tout le monde écrit dans `default/` et la dernière
+/// sauvegarde écrase la précédente. Un jeton déjà suffixé (`JETON:nom`) est
+/// laissé tel quel : la saisie manuelle reste prioritaire.
+String labBearerToken(String token, AkibaSettings settings) {
+  final String cleaned = token.trim();
+  if (cleaned.isEmpty) return '';
+  if (cleaned.contains(':') || cleaned.contains('/')) return cleaned;
+  final String name = labFolderName(settings);
+  return name.isEmpty ? cleaned : '$cleaned:$name';
+}
+
 /// Étape du parcours de configuration du serveur Home Lab.
 enum HomeLabStep {
   /// Étape 1 : adresse du serveur et test de communication.
@@ -216,6 +246,7 @@ class HomeLabSetup {
   Future<HomeLabSetupResult> activateToken(
     String rawToken, {
     String code = '',
+    String user = '',
   }) async {
     final String token = rawToken.trim();
     if (token.isEmpty) {
@@ -230,9 +261,13 @@ class HomeLabSetup {
         step: HomeLabStep.address,
       );
     }
+    // Le nom du dossier est retenu avant le test : le serveur répond alors
+    // pour `JETON:nom`, exactement le dossier qui recevra la sauvegarde.
+    final String folder = user.trim();
+    if (folder.isNotEmpty) await settings.set('lab_user', folder);
     final HomeLabProbe probe = await service.probeRemote(
       url: _url,
-      token: token,
+      token: labBearerToken(token, settings),
     );
     if (!probe.reachable) {
       _reachable = false;
@@ -371,7 +406,11 @@ class HomeLabAutoBackup {
       account: account,
       code: code,
     );
-    await service.putRemote(url: url, token: token, envelope: envelope);
+    await service.putRemote(
+      url: url,
+      token: labBearerToken(token, settings),
+      envelope: envelope,
+    );
     await settings.set(
       'last_backup_at',
       DateTime.now().toUtc().toIso8601String(),

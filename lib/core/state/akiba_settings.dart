@@ -68,6 +68,9 @@ class AkibaSettings extends ChangeNotifier {
     'profile_photo_updated_at': '',
     'backup_drive_folder': '',
     'lab_url': '',
+    // Nom du dossier de cette personne sur le serveur de sauvegarde : le
+    // serveur crée `<nom>/` au lieu de tout entasser dans `default/`.
+    'lab_user': '',
     'lab_token': '',
     'lab_auto_backup': '0',
     'last_backup_at': '',

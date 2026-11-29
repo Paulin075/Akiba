@@ -2336,3 +2336,56 @@ SMS.
 **Vérification** : `flutter analyze` → « No issues found! » ; APK debug
 reconstruit et installé sur le SM-G781V pour contrôler l'écran Profil.
 Commit `f003b22`, poussé sur `main`.
+
+## Étape 41 — Un dossier par personne sur le serveur, et les rapports PDF acceptés
+
+**Deux signalements** après usage réel du serveur Home Lab (`192.168.1.99:8080`).
+
+**1. Tout arrivait dans `default/`.** Les captures montraient
+`data/backups/default/latest.json` et `default/history/` : aucune sauvegarde
+n'avait de dossier au nom de la personne. Cause : AKIBA envoyait le jeton
+**seul** (`Authorization: Bearer <jeton>`) ; le serveur ne peut alors pas
+distinguer les personnes et range tout dans `default` — donc la dernière
+sauvegarde écrase la précédente. Le serveur savait déjà faire `JETON:nom`,
+c'était le client qui n'envoyait jamais le nom.
+
+- Nouveau réglage `lab_user` (« Nom du dossier sur le serveur »), champ ajouté à
+  l'étape 2 de **Profil → Sauvegardes → Home Lab**.
+- `labFolderName()` / `labBearerToken()` (`home_lab_setup.dart`) : le jeton
+  envoyé devient `JETON:nom`, avec repli sur le prénom + nom du profil, et
+  respect de la saisie manuelle `JETON:nom` si elle existe.
+- Appliqué partout : test de communication, sauvegarde manuelle, sauvegarde
+  automatique (`auto_backup.dart`, `HomeLabAutoBackup`), rapport PDF, suppression
+  de compte, et restauration depuis l'onboarding.
+- **Compatibilité** : `fetchRemote` accepte un `fallbackToken` ; si le dossier
+  nominatif est vide (404), il réinterroge `default/`. Les sauvegardes créées
+  avant cette étape restent donc restaurables.
+
+**2. Le PDF du rapport n'arrivait pas sur le serveur.** Le serveur exigeait
+`format == "akiba-backup"` : tout rapport (`pdf-base64`) était refusé en **400**,
+et l'application n'affichait que « Home Lab injoignable » (le booléen
+`sendToHomeLab` cachait le motif). Pire, une acceptation naïve aurait écrasé
+`latest.json` avec un PDF de 200 Ko.
+
+- `config_serveur/main.py` : `save_report()` décode le base64, vérifie l'en-tête
+  `%PDF` et écrit `<utilisateur>/reports/report_<horodatage>.pdf` + `latest.pdf`
+  (20 conservés). Un rapport **ne touche jamais** `latest.json` ni `history/`.
+- Nouvelles routes `PUT /report` (ou `/reports`) et `GET /report`
+  (`application/pdf`) ; `/health` annonce `report_available` et `report_bytes`.
+  Un PUT `pdf-base64` sur `/` ou `/backup` est également accepté (ancien client).
+- `ReportScheduler.sendToHomeLab` renvoie désormais le **motif** de l'échec
+  (`null` = envoyé) : l'application dit « Rapport non envoyé : <motif> » au lieu
+  d'accuser le réseau.
+- Documentation du paquet déployable mise à jour : `config_serveur/`
+  (`README_INSTALLATION.md` : arborescence `reports/`, nom automatique, section
+  « mise en ligne publique HTTPS », dépannage ; `commandes_activation.txt` :
+  tests du rapport et de l'exposition publique), plus un `README.md` détaillé à
+  la racine du dépôt.
+
+**Vérifications** : `flutter analyze` → « No issues found! » ; `flutter test
+test/lab_user_folder_test.dart` → 5 tests (nom du profil, nom explicite, jeton
+déjà suffixé, aucun nom, jeton vide) ; serveur lancé localement sur 8099 et
+interrogé : `PUT` sauvegarde → `mamadou/latest.json`, `PUT` rapport →
+`mamadou/reports/report_*.pdf`, `GET /report` → `200 application/pdf` commençant
+par `%PDF`, `GET /backup` toujours l'enveloppe intacte, second nom → `404`,
+format inconnu → `400`, `/health` → `report_available: true`.

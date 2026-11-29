@@ -68,6 +68,12 @@ class _BackupSheetState extends State<_BackupSheet> {
   );
   late final TextEditingController _labToken = TextEditingController();
 
+  /// Nom du dossier de cette personne sur le serveur : envoyé au serveur sous
+  /// la forme `JETON:nom`, il évite que tout le monde écrive dans `default/`.
+  late final TextEditingController _labUser = TextEditingController(
+    text: widget.settings.raw('lab_user'),
+  );
+
   /// Code à 4 chiffres du serveur de sauvegarde : demandé à la configuration,
   /// puis à chaque restauration sur un autre appareil.
   late final TextEditingController _labCode = TextEditingController();
@@ -118,10 +124,17 @@ class _BackupSheetState extends State<_BackupSheet> {
   /// Sans cela, une sauvegarde ou une restauration lancée juste après avoir
   /// saisi le jeton — mais avant « Enregistrer et activer » — partait avec
   /// l'ancien jeton, ou aucun, et le serveur répondait 401.
-  Future<String> _currentLabToken() async {
+  /// Jeton du coffre (ou champ), **sans** nom de dossier ajouté.
+  Future<String> _rawLabToken() async {
     final String typed = _labToken.text.trim();
     if (typed.isNotEmpty) return typed;
     return _lab.currentToken();
+  }
+
+  Future<String> _currentLabToken() async {
+    // `JETON:nom` : sans ce suffixe le serveur ne peut pas séparer les
+    // personnes et tout le monde écrit dans `default/`.
+    return labBearerToken(await _rawLabToken(), widget.settings);
   }
 
   /// Jeton exigé pour parler au Home Lab, avec un message actionnable s'il
@@ -142,6 +155,7 @@ class _BackupSheetState extends State<_BackupSheet> {
     _folder.dispose();
     _labUrl.dispose();
     _labToken.dispose();
+    _labUser.dispose();
     _labCode.dispose();
     _stage.dispose();
     super.dispose();
@@ -230,6 +244,7 @@ class _BackupSheetState extends State<_BackupSheet> {
       final HomeLabSetupResult result = await _lab.activateToken(
         _labToken.text,
         code: _labCode.text,
+        user: _labUser.text,
       );
       if (!mounted) return;
       // Ni le jeton ni le code ne restent en clair dans un champ après
@@ -258,6 +273,7 @@ class _BackupSheetState extends State<_BackupSheet> {
     await widget.settings.set('backup_drive_folder', _folder.text.trim());
     // L'URL seule est persistée ici : le jeton vit dans le coffre du système.
     await widget.settings.set('lab_url', _labUrl.text.trim());
+    await widget.settings.set('lab_user', _labUser.text.trim());
   }
 
   Future<DateTime?> _localLastMutation() async {
@@ -278,9 +294,12 @@ class _BackupSheetState extends State<_BackupSheet> {
         onStage: (BackupStage stage) => _stage.value = stage,
       );
     }
+    final String token = await _requireLabToken();
     return _service.fetchRemote(
       url: _labUrl.text.trim(),
-      token: await _requireLabToken(),
+      token: token,
+      // Sauvegarde créée avant le dossier nominatif : restée dans `default/`.
+      fallbackToken: await _rawLabToken(),
       onStage: (BackupStage stage) => _stage.value = stage,
     );
   }
@@ -827,7 +846,29 @@ class _BackupSheetState extends State<_BackupSheet> {
                           enableSuggestions: false,
                           decoration: _field(
                             c,
-                            'Jeton d’accès Home Lab (JETON:mon_nom si partagé)',
+                            'Jeton d’accès Home Lab (JETON seul suffit)',
+                          ),
+                        ),
+                        const SizedBox(height: AkibaSpacing.sm),
+                        TextField(
+                          controller: _labUser,
+                          autocorrect: false,
+                          enableSuggestions: false,
+                          decoration: _field(
+                            c,
+                            'Nom du dossier sur le serveur (ex. mamadou)',
+                          ),
+                        ),
+                        const SizedBox(height: AkibaSpacing.xs),
+                        Text(
+                          'Vos sauvegardes vont dans un dossier à votre nom '
+                          '(data/backups/mamadou/). Sans nom, le serveur range '
+                          'tout dans « default » et les sauvegardes de '
+                          'plusieurs personnes s’écrasent. Laisser vide utilise '
+                          'le prénom et le nom du profil.',
+                          style: AkibaTypography.legend.copyWith(
+                            color: c.textMuted,
+                            height: 1.45,
                           ),
                         ),
                         const SizedBox(height: AkibaSpacing.sm),

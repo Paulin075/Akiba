@@ -83,10 +83,18 @@ class _LocalRestorePageState extends State<LocalRestorePage> {
     super.dispose();
   }
 
-  Future<Map<String, dynamic>?> _fetch(String url, String token) {
+  Future<Map<String, dynamic>?> _fetch(
+    String url,
+    String token, {
+    String fallback = '',
+  }) {
     final LocalBackupFetcher? injected = widget.fetcher;
     if (injected != null) return injected(url, token);
-    return _service.fetchRemote(url: url, token: token);
+    return _service.fetchRemote(
+      url: url,
+      token: token,
+      fallbackToken: fallback,
+    );
   }
 
   Future<Map<String, int>> _restore(Map<String, dynamic> envelope) async {
@@ -133,7 +141,15 @@ class _LocalRestorePageState extends State<LocalRestorePage> {
     });
 
     try {
-      final Map<String, dynamic>? envelope = await _fetch(normalized, token);
+      // Même dossier que la sauvegarde automatique : `JETON:nom`. Sans le
+      // nom, le serveur cherche dans `default/` et ne trouve rien.
+      final Map<String, dynamic>? envelope = await _fetch(
+        normalized,
+        labBearerToken(token, widget.settings),
+        // Repli : une sauvegarde antérieure au nom de dossier est dans
+        // `default/` ; elle doit rester restaurable.
+        fallback: token,
+      );
       if (!mounted) return;
       if (envelope == null) {
         setState(() {
@@ -227,7 +243,13 @@ class _LocalRestorePageState extends State<LocalRestorePage> {
 
   Future<void> _remember(String url, String token) async {
     try {
-      await _vault.write(token);
+      // Le nom saisi après « : » devient le dossier de cette personne sur le
+      // serveur : il est retenu pour les prochaines sauvegardes.
+      final int separator = token.indexOf(':');
+      if (separator > 0 && separator < token.length - 1) {
+        await widget.settings.set('lab_user', token.substring(separator + 1));
+      }
+      await _vault.write(token.split(':').first);
       final String code = normalizeBackupCode(_code.text);
       if (isValidBackupCode(code)) {
         await const SecureBackupCodeStore().write(code);
@@ -284,8 +306,10 @@ class _LocalRestorePageState extends State<LocalRestorePage> {
                     'de votre Wi-Fi. Saisissez son adresse ou son IP, son jeton '
                     'd’accès, puis le code à 4 chiffres choisi lors de la '
                     'configuration de la sauvegarde. Si le jeton est partagé, '
-                    'ajoutez votre nom après « : » (exemple 9f2c8a…:mamadou) : '
-                    'vos sauvegardes restent dans votre propre dossier. AKIBA '
+                    'votre nom de profil est ajouté automatiquement après '
+                    '« : » — vous pouvez aussi l’écrire vous-même (exemple '
+                    '9f2c8a…:mamadou) : vos sauvegardes restent dans votre '
+                    'propre dossier. AKIBA '
                     'cherche la sauvegarde la plus récente et la restaure '
                     'automatiquement. Rien n’est supprimé sur cet appareil.',
                     style: AkibaTypography.body.copyWith(

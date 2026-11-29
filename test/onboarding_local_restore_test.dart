@@ -72,7 +72,10 @@ void main() {
 
     // L'adresse est normalisée avant l'appel réseau, sans intervention.
     expect(fetchedUrl, 'http://192.168.1.20:8080');
-    expect(fetchedToken, 'jeton-test');
+    // Le nom du profil est ajouté au jeton : le serveur range alors la
+    // sauvegarde dans `data/backups/Akouvi_Kossi/` et non dans `default/`.
+    expect(fetchedToken, 'jeton-test:Akouvi_Kossi');
+    // Le coffre, lui, ne garde que le jeton : le nom se modifie sans lui.
     expect(await tokens.read(), 'jeton-test');
     expect(settings.raw('lab_url'), 'http://192.168.1.20:8080');
     expect(settings.flag('lab_auto_backup'), isTrue);

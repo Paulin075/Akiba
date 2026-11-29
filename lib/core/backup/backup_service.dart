@@ -704,9 +704,14 @@ class BackupService {
     }
   }
 
+  /// [fallbackToken] : jeton **sans** nom de dossier, réessayé quand le
+  /// dossier nommé est vide. Les sauvegardes créées avant l'ajout du nom
+  /// (`JETON:nom`) sont restées dans `default/` : sans ce repli, elles
+  /// deviendraient introuvables sur un appareil neuf.
   Future<Map<String, dynamic>?> fetchRemote({
     required String url,
     required String token,
+    String fallbackToken = '',
     void Function(BackupStage)? onStage,
   }) async {
     onStage?.call(BackupStage.downloading);
@@ -726,6 +731,14 @@ class BackupService {
       // jamais être analysé, sinon l'utilisateur lit « format non reconnu »
       // alors qu'il n'y a simplement rien à restaurer.
       if (response.statusCode == 404 || response.statusCode == 204) {
+        if (fallbackToken.trim().isNotEmpty &&
+            fallbackToken.trim() != token.trim()) {
+          return fetchRemote(
+            url: url,
+            token: fallbackToken,
+            onStage: onStage,
+          );
+        }
         return null;
       }
       if (response.statusCode < 200 || response.statusCode >= 300) {
