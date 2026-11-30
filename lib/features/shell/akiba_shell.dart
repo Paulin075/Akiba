@@ -6,6 +6,7 @@ import '../../core/report/report_scheduler.dart';
 import '../../core/sms/pending_sms_store.dart';
 import '../../core/sms/sms_bridge.dart';
 import '../../core/sms/sms_entry_intent.dart';
+import '../../core/sms/sms_parser.dart';
 import '../../core/state/akiba_data_revision.dart';
 import '../../core/state/akiba_l10n.dart';
 import '../../core/state/akiba_settings.dart';
@@ -22,7 +23,7 @@ import '../dashboard/dashboard_screen.dart';
 import '../portfolio/portfolio_screen.dart';
 import '../profile/profile_screen.dart';
 import '../quick_entry/quick_entry.dart';
-import '../sms/pending_sms_sheet.dart';
+import '../sms/sms_notifications_page.dart';
 
 /// Coquille de navigation AKIBA.
 ///
@@ -48,7 +49,7 @@ class AkibaShell extends StatefulWidget {
   State<AkibaShell> createState() => _AkibaShellState();
 }
 
-class _AkibaShellState extends State<AkibaShell> {
+class _AkibaShellState extends State<AkibaShell> with WidgetsBindingObserver {
   int _index = 0;
   final ValueNotifier<bool> _masked = ValueNotifier<bool>(false);
 
@@ -59,78 +60,180 @@ class _AkibaShellState extends State<AkibaShell> {
   /// Nombre d'extraits SMS encore à confirmer (pastille de l'accueil).
   final ValueNotifier<int> _pendingSms = ValueNotifier<int>(0);
 
+  /// Version de la file SMS : elle change dès que le **contenu** de la file
+  /// change, et pas seulement son nombre. La page Notifications se recharge
+  /// sur cette valeur, donc une entrée remplacée par une autre reste visible.
+  final ValueNotifier<int> _queueVersion = ValueNotifier<int>(0);
+
+  /// Empreinte de la file au dernier rafraîchissement : évite de recharger la
+  /// page pour rien quand rien n'a bougé.
+  String _queueFingerprint = '';
+
   StreamSubscription<String>? _smsSubscription;
-  bool _openingSms = false;
+
+  /// Empêche deux relectures simultanées de la boîte de réception (démarrage
+  /// et retour au premier plan peuvent se chevaucher).
+  bool _smsSyncRunning = false;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     // SMS détecté quand l'application était fermée : le texte attend dans
     // l'Intent de la notification, on le relit après la première image.
+    // La file persistée est aussi relue, même si la notification système a
+    // été effacée, et la boîte de réception rattrape le message.
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      _consumePendingSms();
-      // Extractions SMS non confirmées d'une session précédente : la modale
-      // de validation s'ouvre automatiquement à l'entrée dans l'application,
-      // même si la notification système a été effacée.
-      _resumePendingSms();
+      unawaited(_syncSms());
       // Rapport de fin de mois : premier lancement du mois suivant, en local.
       ReportScheduler.maybeGenerate(
         store: widget.store,
         settings: widget.settings,
       );
     });
-    // SMS reçu pendant que l'application tourne (récepteur natif → canal).
-    _smsSubscription = SmsBridge.messages.listen(_onSms);
+    // SMS reçu pendant que l'application tourne : seul un appui sur la
+    // notification parvient ici (le récepteur ne diffuse pas les SMS).
+    _smsSubscription = SmsBridge.messages.listen((String body) async {
+      await _onSms(body, fromNotification: true);
+      if (mounted) setState(() => _index = 4);
+      // Un autre SMS a pu arriver sans que sa notification soit touchée : la
+      // boîte est relue après l'affichage de la page.
+      unawaited(_syncSms());
+    });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // Retour au premier plan sans avoir touché la notification : le SMS est
+    // resté dans la boîte de réception du téléphone. On le relit pour que
+    // l'opération apparaisse quand même dans la page Notifications.
+    if (state == AppLifecycleState.resumed) unawaited(_syncSms());
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _smsSubscription?.cancel();
     _masked.dispose();
     _portfolioSegment.dispose();
     _pendingSms.dispose();
+    _queueVersion.dispose();
     _revision.dispose();
     super.dispose();
+  }
+
+  /// Relecture complète : SMS en attente dans l'Intent de la notification,
+  /// puis messages de la boîte de réception arrivés depuis le dernier scan,
+  /// puis mise à jour de la file affichée.
+  Future<void> _syncSms() async {
+    if (_smsSyncRunning) return;
+    _smsSyncRunning = true;
+    try {
+      await _consumePendingSms();
+      await _importRecentSms();
+      await _refreshPendingSms();
+    } finally {
+      _smsSyncRunning = false;
+    }
   }
 
   Future<void> _consumePendingSms() async {
     final String? body = await SmsBridge.consumePending();
     if (body == null || !mounted) return;
-    await _onSms(body);
+    await _onSms(body, fromNotification: true);
+    if (mounted) setState(() => _index = 4);
   }
 
-  /// Relit la file persistée et met à jour la pastille.
+  /// Relit la file persistée, met à jour la pastille et la version de file.
+  ///
+  /// La version ne se déduit pas du nombre d'entrées : une entrée remplacée
+  /// par une autre (même compte) doit aussi faire recharger la page.
   Future<List<PendingSms>> _refreshPendingSms() async {
     final List<PendingSms> queue = await PendingSmsStore.load(widget.store);
-    _pendingSms.value = queue.length;
+    if (_pendingSms.value != queue.length) _pendingSms.value = queue.length;
+    final String fingerprint = queue
+        .map((PendingSms item) => item.id)
+        .join('|');
+    if (fingerprint != _queueFingerprint) {
+      _queueFingerprint = fingerprint;
+      _queueVersion.value++;
+    }
     return queue;
   }
 
-  /// Ouvre le module de notification, une modale par extrait en attente.
-  Future<void> _resumePendingSms() async {
-    if (!mounted) return;
-    await _refreshPendingSms();
-    if (!mounted) return;
-    final int remaining = await runPendingSmsValidation(
-      context,
-      store: widget.store,
-      revision: _revision,
-      masked: _masked.value,
-    );
-    _pendingSms.value = remaining;
+  Future<void> _openNotifications() async {
+    // La page s'ouvre tout de suite avec la file déjà connue : personne
+    // n'attend la lecture de la boîte de réception. La resynchronisation
+    // vient ensuite, et la version de file recharge l'affichage si un SMS a
+    // été ajouté entre-temps.
+    if (mounted && _index != 4) setState(() => _index = 4);
+    await _syncSms();
   }
 
-  /// Enregistre le SMS détecté dans la file chiffrée, puis propose la
-  /// validation. Aucune écriture comptable ici : la personne confirme.
-  Future<void> _onSms(String body) async {
-    if (!mounted || _openingSms) return;
-    if (!SmsDetector.isFinancialSms(body)) return;
-    _openingSms = true;
-    try {
-      await PendingSmsStore.add(widget.store, body);
-      await _resumePendingSms();
-    } finally {
-      _openingSms = false;
+  void _selectTab(int index) {
+    if (index == 4) {
+      unawaited(_openNotifications());
+      return;
+    }
+    setState(() => _index = index);
+  }
+
+  /// [fromNotification] : le SMS vient du filtre financier natif (notification
+  /// touchée). Il est alors toujours mis dans la file, même si l'analyse Dart
+  /// n'ose pas trancher le sens : la personne doit pouvoir le voir et choisir,
+  /// plutôt que d'ouvrir une page vide. Aucune écriture comptable ici.
+  Future<void> _onSms(String body, {bool fromNotification = false}) async {
+    if (!mounted) return;
+    if (!fromNotification && !SmsDetector.isFinancialSms(body)) return;
+    // Sans montant lisible, la fiche ne serait qu'une coquille vide.
+    if (SmsParser.parseOne(body) == null) return;
+    await PendingSmsStore.add(widget.store, body);
+    await _refreshPendingSms();
+  }
+
+  /// M13 : ne rattrape que les messages arrivés depuis la dernière lecture.
+  /// Au premier lancement après cette mise à jour, le point de départ est
+  /// maintenant : l'historique déjà présent dans la boîte n'est pas importé.
+  Future<void> _importRecentSms() async {
+    if (!SmsBridge.supported) return;
+    if (!await SmsBridge.canReadSms()) return;
+    final DateTime scanStarted = DateTime.now();
+    final String previousRaw = widget.settings.raw('m13_last_scan_at');
+    final DateTime? previousScan = DateTime.tryParse(previousRaw);
+    if (previousScan == null) {
+      await widget.settings.set('m13_seen_sms', '');
+      await widget.settings.set(
+        'm13_last_scan_at',
+        scanStarted.toUtc().toIso8601String(),
+      );
+      return;
+    }
+    final List<Map<String, Object?>> rows = await SmsBridge.readRecent();
+    final List<Map<String, Object?>> chronological = rows.reversed.toList();
+    for (final Map<String, Object?> row in chronological) {
+      final String body = '${row['body'] ?? ''}'.trim();
+      final Object? rawDate = row['date'];
+      final int? timestamp = (rawDate as num?)?.toInt();
+      if (timestamp == null ||
+          DateTime.fromMillisecondsSinceEpoch(
+            timestamp,
+          ).isBefore(previousScan)) {
+        continue;
+      }
+      if (SmsDetector.isFinancialSms(body)) {
+        await PendingSmsStore.add(
+          widget.store,
+          body,
+          receivedAt: DateTime.fromMillisecondsSinceEpoch(timestamp),
+        );
+      }
+    }
+    await widget.settings.set(
+      'm13_last_scan_at',
+      scanStarted.toUtc().toIso8601String(),
+    );
+    if (mounted) {
+      await _refreshPendingSms();
     }
   }
 
@@ -181,7 +284,7 @@ class _AkibaShellState extends State<AkibaShell> {
                             store: widget.store,
                             revision: _revision,
                             pendingSms: _pendingSms,
-                            onOpenNotifications: _resumePendingSms,
+                            onOpenNotifications: _openNotifications,
                             onSeeAllMovements: () => setState(() => _index = 2),
                             onOpenAccounts: () => setState(() => _index = 2),
                             onOpenSavings: _openSavings,
@@ -201,6 +304,20 @@ class _AkibaShellState extends State<AkibaShell> {
                             settings: widget.settings,
                             revision: _revision,
                             onReplayOnboarding: widget.onReplayOnboarding,
+                          ),
+                          ValueListenableBuilder<int>(
+                            valueListenable: _queueVersion,
+                            builder: (BuildContext context, int version, _) =>
+                                SmsNotificationsPage(
+                                  key: const ValueKey<String>(
+                                    'sms-notifications',
+                                  ),
+                                  store: widget.store,
+                                  revision: _revision,
+                                  masked: _masked,
+                                  queueVersion: version,
+                                  onQueueChanged: _refreshPendingSms,
+                                ),
                           ),
                         ],
                       ),
@@ -222,7 +339,7 @@ class _AkibaShellState extends State<AkibaShell> {
         ),
         bottomNavigationBar: AkibaBottomBar(
           currentIndex: _index,
-          onSelected: (int index) => setState(() => _index = index),
+          onSelected: _selectTab,
         ),
       ),
     );

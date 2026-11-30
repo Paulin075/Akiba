@@ -709,7 +709,26 @@ class SqliteAkibaStore implements AkibaStore {
         .toList(growable: false);
   }
 
-  Future<List<TransactionLine>> _recent(int limit) => movements(limit: limit);
+  Future<List<TransactionLine>> _recent(int limit) async {
+    final ResultSet rows = _db.select(
+      '''
+      SELECT
+        t.*,
+        a.id AS a_id,
+        a.name AS a_name,
+        a.brand AS a_brand,
+        a.is_archived AS a_is_archived,
+        a.created_at AS a_created_at
+      FROM transactions t
+      JOIN accounts a ON a.id = t.account_id
+      WHERE t.kind <> 'opening'
+      ORDER BY t.created_at DESC, t.occurred_at DESC, t.id
+      LIMIT ?
+      ''',
+      <Object?>[limit],
+    );
+    return rows.map(_lineFrom).toList(growable: false);
+  }
 
   static TransactionLine _lineFrom(Row row) => TransactionLine(
     transaction: _transactionFrom(row),

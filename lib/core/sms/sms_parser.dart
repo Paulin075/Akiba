@@ -63,51 +63,47 @@ abstract final class SmsParser {
   );
 
   static const List<String> _incomeWords = <String>[
-    'reçu',
     'recu',
+    'transfert recu',
+    'expediteur',
     'reception',
-    'réception',
     'credit',
-    'crédit',
     'credite',
-    'crédité',
     'depose',
-    'déposé',
     'depot',
-    'dépôt',
     'versement',
     'verse',
-    'versé',
     'virement recu',
-    'virement reçu',
     'virement en votre faveur',
     'remboursement',
     'ajoute',
-    'ajouté',
   ];
 
   static const List<String> _expenseWords = <String>[
-    'envoyé',
     'envoye',
-    'transféré',
+    'envoie',
+    'envoyer',
+    'envoyez',
+    'envoi d argent',
+    'envoi de fonds',
     'transfere',
+    'transfert effectue',
+    'transfert reussi',
+    'transfert reussit',
+    'transfert d argent effectue',
+    'transfert d argent envoye',
+    'transfert emis',
+    'beneficiaire',
     'paiement',
-    'payé',
     'paye',
     'achat',
     'retrait',
     'debit',
-    'débit',
     'debite',
-    'débité',
-    'prelevé',
-    'prélevé',
     'prelevement',
-    'prélèvement',
     'virement emis',
-    'virement émis',
+    'virement effectue',
     'cheque',
-    'chèque',
     'facture',
     'dab',
     'carte bancaire',
@@ -116,6 +112,22 @@ abstract final class SmsParser {
 
   /// Banques reconnues en plus d'Orabank : le libellé reste générique quand le
   /// nom exact n'est pas dans la liste.
+  /// Mots qu’un « de X » de remplissage ne doit pas faire passer pour un nom
+  /// de correspondant (« POINTS DE FIDELITE »).
+  static const Set<String> _notNames = <String>{
+    'fidelite',
+    'fidélité',
+    'argent',
+    'transaction',
+    'votre',
+    'solde',
+    'moov',
+    'money',
+    'flooz',
+    'mixx',
+    'yas',
+  };
+
   static const List<String> _bankWords = <String>[
     'orabank',
     'bank',
@@ -169,14 +181,44 @@ abstract final class SmsParser {
     if (amount <= 0) return null;
 
     final String lower = message.toLowerCase();
-    final int incomeIndex = _firstIndexOf(lower, _incomeWords);
-    final int expenseIndex = _firstIndexOf(lower, _expenseWords);
+    final String operationText = _normalize(message);
+    // Les SMS d'opérateurs contiennent presque toujours une accroche
+    // publicitaire (« Cumulez des POINTS DE FIDELITE… ») avant la ligne de
+    // l'opération. Le sens est donc déduit du mot le plus proche du montant,
+    // pas du premier mot du message.
+    //
+    // Moov Money écrit « Transfert recu » + « Expéditeur: » pour une entrée et
+    // « Transfert reussi » + « Beneficiaire: » pour un envoi : ces deux
+    // libellés sont des indices directs, plus fiables que le vocabulaire.
+    final bool hasBeneficiary = operationText.contains('beneficiaire');
+    final bool hasSender = RegExp(
+      r'\b(expediteur|emetteur)\b',
+    ).hasMatch(operationText);
 
-    SmsDirection direction = SmsDirection.unknown;
-    if (incomeIndex >= 0 && (expenseIndex < 0 || incomeIndex < expenseIndex)) {
-      direction = SmsDirection.income;
-    } else if (expenseIndex >= 0) {
+    SmsDirection direction;
+    if (hasBeneficiary && !hasSender) {
       direction = SmsDirection.expense;
+    } else if (hasSender && !hasBeneficiary) {
+      direction = SmsDirection.income;
+    } else {
+      final int incomeDistance = _nearestDistance(
+        operationText,
+        _incomeWords,
+        match.start,
+      );
+      final int expenseDistance = _nearestDistance(
+        operationText,
+        _expenseWords,
+        match.start,
+      );
+      if (expenseDistance >= 0 &&
+          (incomeDistance < 0 || expenseDistance <= incomeDistance)) {
+        direction = SmsDirection.expense;
+      } else if (incomeDistance >= 0) {
+        direction = SmsDirection.income;
+      } else {
+        direction = SmsDirection.unknown;
+      }
     }
 
     String? operator;
@@ -192,8 +234,12 @@ abstract final class SmsParser {
       operator = 'Banque';
     }
 
+    // `\b` est indispensable : sans lui, « POINTS DE FIDELITE » fournissait la
+    // référence « ELITE » (le mot contient « id »), et la vraie référence du
+    // SMS (« Txn ID: 041113198345 ») n’était jamais lue.
     final RegExpMatch? reference = RegExp(
-      r'(?:r[ée]f[ée]rence|reference|ref|transaction|id)[:\s#-]*([A-Z0-9]{4,})',
+      r'\b(?:r[ée]f[ée]rence|r[ée]f|reference|ref|transaction|txn|id)\b'
+      r'[:\s#-]*([A-Z0-9]{4,})',
       caseSensitive: false,
     ).firstMatch(message);
 
@@ -205,9 +251,55 @@ abstract final class SmsParser {
         ? null
         : int.tryParse(fee.group(1)!.replaceAll(RegExp(r'[ .]'), ''));
 
-    final RegExpMatch? from = RegExp(
-      r"(?:de|par|chez)\s+([A-ZÉÈÀÂ][\wéèàâçôû'-]{2,}(?:\s+[A-ZÉÈÀÂ][\wéèàâçû'-]+)?)",
+    // « Expéditeur: 22899703820 » (Moov Money) nomme le correspondant ; le
+    // motif « de X » attrapait « POINTS DE FIDELITE » dans l’accroche
+    // publicitaire. Un numéro n’est pas un nom : il n’est pas proposé comme
+    // tiers, seule la référence reste dans le libellé.
+    final RegExpMatch? sender = RegExp(
+      r'(?:exp[ée]diteur|[ée]metteur)\s*:?\s*([^\n]{2,40})',
+      caseSensitive: false,
     ).firstMatch(message);
+    String? senderName = sender?.group(1)?.trim();
+    if (senderName != null &&
+        (senderName.isEmpty ||
+            RegExp(r'^[+]?\d[\d .-]*$').hasMatch(senderName))) {
+      senderName = null;
+    }
+
+    // « Beneficiaire: 22899703820 » nomme le destinataire d'un envoi ; comme
+    // pour l'expéditeur, un numéro n'est pas un nom de tiers.
+    final RegExpMatch? beneficiary = RegExp(
+      r'b[ée]n[ée]ficiaire\s*:?\s*([^\n]{2,40})',
+      caseSensitive: false,
+    ).firstMatch(message);
+    String? beneficiaryName = beneficiary?.group(1)?.trim();
+    if (beneficiaryName != null &&
+        (beneficiaryName.isEmpty ||
+            RegExp(r'^[+]?\d[\d .-]*$').hasMatch(beneficiaryName))) {
+      beneficiaryName = null;
+    }
+
+    // `\b` sur la préposition : sans lui, le « de » de « solde Moov Money »
+    // faisait du nom de l'opérateur un correspondant.
+    final RegExpMatch? from = RegExp(
+      r"\b(?:de|par|chez)\s+([A-ZÉÈÀÂ][\wéèàâçôû'-]{2,}(?:\s+[A-ZÉÈÀÂ][\wéèàâçû'-]+)?)",
+    ).firstMatch(message);
+    final String? loose = from?.group(1);
+    final String? counterpart =
+        senderName ??
+        beneficiaryName ??
+        (loose != null && !_notNames.contains(loose.toLowerCase())
+            ? loose
+            : null);
+
+    // Heure de l'opération quand l'opérateur l'écrit (« à 14h35 », « 14:35 »).
+    // À défaut, l'heure du message ([now]) est reprise : l'ancien repli sur
+    // midi affichait « 12:00 » sur toutes les fiches.
+    final RegExpMatch? time = RegExp(
+      r'\b([01]?\d|2[0-3])\s*[hH:]\s*([0-5]\d)\b',
+    ).firstMatch(message);
+    final int fallbackHour = now?.hour ?? 0;
+    final int fallbackMinute = now?.minute ?? 0;
 
     final RegExpMatch? date = RegExp(
       r'(\d{2})[/-](\d{2})[/-](\d{4})',
@@ -218,8 +310,16 @@ abstract final class SmsParser {
         int.parse(date.group(3)!),
         int.parse(date.group(2)!),
         int.parse(date.group(1)!),
-        now?.hour ?? 12,
-        now?.minute ?? 0,
+        time == null ? fallbackHour : int.parse(time.group(1)!),
+        time == null ? fallbackMinute : int.parse(time.group(2)!),
+      );
+    } else if (time != null && now != null) {
+      occurredAt = DateTime(
+        now.year,
+        now.month,
+        now.day,
+        int.parse(time.group(1)!),
+        int.parse(time.group(2)!),
       );
     }
 
@@ -229,19 +329,38 @@ abstract final class SmsParser {
       direction: direction,
       operator: operator,
       reference: reference?.group(1),
-      counterpart: from?.group(1),
+      counterpart: counterpart,
       fee: feeAmount,
       occurredAt: occurredAt ?? now,
       isNeutral: lower.contains('pour le compte de') || lower.contains('tiers'),
     );
   }
 
-  static int _firstIndexOf(String text, List<String> words) {
+  /// Distance entre le montant et la première occurrence la plus proche d'un
+  /// des mots ; `-1` si aucun n'est présent.
+  static int _nearestDistance(String text, List<String> words, int index) {
     int best = -1;
     for (final String word in words) {
-      final int index = text.indexOf(word);
-      if (index >= 0 && (best < 0 || index < best)) best = index;
+      int from = 0;
+      while (true) {
+        final int found = text.indexOf(word, from);
+        if (found < 0) break;
+        final int distance = (found - index).abs();
+        if (best < 0 || distance < best) best = distance;
+        from = found + 1;
+      }
     }
     return best;
   }
+
+  static String _normalize(String text) => text
+      .toLowerCase()
+      .replaceAll(RegExp(r'[àáâä]'), 'a')
+      .replaceAll(RegExp(r'[èéêë]'), 'e')
+      .replaceAll(RegExp(r'[ìíîï]'), 'i')
+      .replaceAll(RegExp(r'[òóôö]'), 'o')
+      .replaceAll(RegExp(r'[ùúûü]'), 'u')
+      .replaceAll('ç', 'c')
+      .replaceAll(RegExp(r"['’]"), ' ')
+      .replaceAll(RegExp(r'\s+'), ' ');
 }

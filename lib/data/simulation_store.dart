@@ -469,8 +469,23 @@ class SimulationAkibaStore implements AkibaStore {
         monthExpense: expense,
       ),
       accounts: balances,
-      recent: (await movements(limit: recentLimit)),
+      recent: await _recent(recentLimit),
     );
+  }
+
+  Future<List<TransactionLine>> _recent(int limit) async {
+    final List<TransactionLine> lines = <TransactionLine>[];
+    for (final TransactionRecord transaction in _transactions) {
+      if (transaction.kind == TransactionKind.opening) continue;
+      final Account? account = _accountById(transaction.accountId);
+      if (account == null) continue;
+      lines.add(TransactionLine(transaction: transaction, account: account));
+    }
+    lines.sort(
+      (TransactionLine a, TransactionLine b) =>
+          b.transaction.createdAt.compareTo(a.transaction.createdAt),
+    );
+    return lines.take(limit).toList(growable: false);
   }
 
   @override

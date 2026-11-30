@@ -45,6 +45,24 @@ adb logcat -d | grep AKIBA_SMS
 adb shell cmd statusbar expand-notifications
 ```
 
+### Rien ne se passe : vérifier l'autorisation avant le code
+
+Un SMS peut être « non reconnu » alors que le filtre est correct : sans
+l'autorisation **RECEIVE_SMS**, Android ne livre rien au récepteur (aucune ligne
+`AKIBA_SMS` dans le journal, aucune notification). L'état réel se lit sans
+ouvrir l'application :
+
+```bash
+adb shell dumpsys package com.akiba.app | grep -E "RECEIVE_SMS: granted|POST_NOTIFICATIONS: granted"
+#   RECEIVE_SMS: granted=false        → rien ne peut arriver
+adb shell pm grant com.akiba.app android.permission.RECEIVE_SMS   # correction immédiate
+```
+
+Dans l'application, Profil → SMS → « Activer la détection » demande cette
+autorisation ; l'écran relit désormais l'état système à chaque retour dans
+l'application, pour ne plus afficher « Détection active » quand elle a été
+retirée depuis les réglages d'Android.
+
 `-f 0x20` (`FLAG_INCLUDE_STOPPED_PACKAGES`) est indispensable après un
 `force-stop`, sinon Android ne livre pas le broadcast à l'application arrêtée.
 Sur un téléphone en **Ne pas déranger**, la notification est silencieuse : c'est
@@ -56,6 +74,7 @@ Autres textes utiles (mêmes commandes, `body` remplacé) :
 | --- | --- |
 | `MIXX BY YAS: Retrait de 5000 FCFA effectue. Frais 100 FCFA. Reference MX998877. Nouveau solde 12300 FCFA.` | Retrait, frais lus, opérateur Mixx by Yas |
 | `ORABANK : Debit de 15000 FCFA sur votre compte le 27/11. Libelle : ACHAT. Reference ORB4455.` | Débit, banque Orabank, référence ORB4455 |
+| `INFO: Cumulez des POINTS DE FIDELITE à chaque transaction et convertissez-les en ARGENT\nTransfert recu. \nMontant: 200,00 FCFA\nExpéditeur: 22899703820\nDate: 29/11/2026 22:34:31.\nNouveau solde Moov Money: 234,22 FCFA.\nTxn ID: 041113198345` (SMS Moov Money réel) | Entrée de 200 FCFA, support Flooz, référence `041113198345` (pas « ELITE » tiré de FIDELITE, pas le solde de 234,22) |
 | `Bonjour, ton colis est arrive.` | Ignoré : aucune notification, journal « expéditeur non financier » ou « non reconnu » |
 
 Variantes à vérifier :
@@ -135,3 +154,27 @@ Rappels :
 4. **Profil → tout en bas → Supprimer mon compte** : demande confirmation,
    supprime Drive + Home Lab si joignables, efface la base locale et ramène à
    l'écran de bienvenue.
+
+---
+
+## Cas : la notification a été effacée sans être touchée
+
+1. Faire un envoi ou un dépôt réel, attendre la notification AKIBA.
+2. **Effacer la notification** (glisser vers le côté) **sans la toucher**.
+3. Revenir dans AKIBA : l'opération doit figurer dans la page Notifications,
+   avec l'heure exacte du SMS.
+
+Pourquoi : le texte du SMS ne vit que dans l'Intent de la notification, et
+celui-ci disparaît avec elle. La file est donc reconstruite depuis la boîte de
+réception du téléphone, relue à chaque retour au premier plan et à chaque
+ouverture de la page Notifications. Deux conditions :
+
+- l'autorisation **SMS** doit être accordée (`READ_SMS` inclus) :
+  `adb shell dumpsys package com.akiba.app | grep READ_SMS` doit afficher
+  `granted=true` ;
+- seuls les SMS **arrivés après le dernier scan** sont repris : l'historique
+  ancien de la boîte n'est jamais importé.
+
+Un SMS dont la notification a été touchée ouvre la page immédiatement ; la
+relecture de la boîte vient ensuite, ce qui rattrape aussi un second SMS dont
+la notification a été écrasée (une seule notification est utilisée, id 4101).

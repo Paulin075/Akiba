@@ -103,7 +103,10 @@ Future<SmsValidationDecision?> showSmsValidationSheet(
   required PendingSms pending,
   bool masked = false,
 }) {
-  final SmsDraft? draft = SmsParser.parseOne(pending.body);
+  final SmsDraft? draft = SmsParser.parseOne(
+    pending.body,
+    now: pending.receivedAt,
+  );
   final SmsEntryIntent? intent = draft == null
       ? null
       : SmsEntryIntent.fromDraft(draft);

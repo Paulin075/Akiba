@@ -34,6 +34,38 @@ abstract final class SmsBridge {
     }
   }
 
+  /// Historique récent pour M13. Android exige READ_SMS, déjà demandé par
+  /// l'option de détection SMS; les messages restent sur l'appareil.
+  static Future<List<Map<String, Object?>>> readRecent() async {
+    if (!supported) return const <Map<String, Object?>>[];
+    try {
+      final List<Object?> rows =
+          await _method.invokeListMethod<Object?>('readRecentSms') ??
+          const <Object?>[];
+      return rows
+          .whereType<Map>()
+          .map(
+            (Map row) => <String, Object?>{
+              'id': row['id'],
+              'body': row['body'],
+              'date': row['date'],
+            },
+          )
+          .toList(growable: false);
+    } catch (_) {
+      return const <Map<String, Object?>>[];
+    }
+  }
+
+  static Future<bool> canReadSms() async {
+    if (!supported) return false;
+    try {
+      return await _method.invokeMethod<bool>('canReadSms') ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
   /// SMS reçus pendant que l'application tourne, via le récepteur natif.
   static Stream<String> get messages {
     if (!supported) return const Stream<String>.empty();

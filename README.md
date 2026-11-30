@@ -15,8 +15,20 @@ central ne reçoit les données en clair : les enveloppes de sauvegarde sont
 
 ---
 
+## Aperçu de l'application
+
+Captures prises sur un téléphone Android, interface en français et thème clair
+(images versionnées dans `akiba_spec/captures/`) :
+
+| Accueil | Comptes, dettes et dernières transactions |
+| --- | --- |
+| ![Accueil](akiba_spec/captures/01_accueil.png) | ![Comptes](akiba_spec/captures/02_comptes.png) |
+
+---
+
 ## Sommaire
 
+- [Aperçu de l'application](#aperçu-de-lapplication)
 1. [Fonctionnalités](#1-fonctionnalités)
 2. [Architecture](#2-architecture)
 3. [Arborescence du dépôt](#3-arborescence-du-dépôt)
@@ -43,7 +55,7 @@ central ne reçoit les données en clair : les enveloppes de sauvegarde sont
 | **Budgets** | Enveloppes mensuelles par catégorie avec seuils d'alerte |
 | **Épargne** | Coffres avec objectif, versement déduit du compte choisi, messages d'encouragement |
 | **Dettes et créances** | Personnes, montants, échéances, rappels, remboursements partiels |
-| **SMS financiers** | Détection locale des SMS Flooz / Mixx by Yas / banques, **jamais d'écriture automatique** : une fiche préremplie s'ouvre, la personne valide ou ignore. File chiffrée : un extrait n'est pas perdu si la notification disparaît, même application fermée |
+| **SMS financiers (M13)** | Détection locale des SMS Flooz / Mixx by Yas / banques ; avec l'autorisation SMS Android, AKIBA relit aussi jusqu'à 200 SMS des 30 derniers jours pour retrouver les opérations manquées. File chiffrée, dédoublonnée ; une fiche préremplie s'ouvre, la personne valide ou ignore, jamais d'écriture automatique. Notification touchée ou non : la file est relue à chaque retour dans l'application, donc effacer la notification ne perd pas l'opération |
 | **Assistant** | Discussion (texte ou dictée) pour interroger ses chiffres et créer des opérations, avec fournisseurs IA au choix et quota quotidien |
 | **Analyses** | Répartition des dépenses, tendances, besoins priorisés, bilans mensuels |
 | **Rapport mensuel** | Génération **locale** d'un PDF mis en page (chiffres, avis de l'assistant) ; partage par la feuille du système ou copie vers le serveur personnel |
@@ -113,7 +125,7 @@ akiba/
 ├── akiba_spec/              cahier des charges, suivi, revue de sécurité
 ├── assets/                  logos, sons, polices, configuration OAuth
 ├── tool/                    utilitaires (icônes, secrets OAuth, SHA-1)
-└── screenshots/             captures de vérification (hors dépôt Git)
+└── screenshots/             captures de vérification locales (hors dépôt Git)
 ```
 
 ---
@@ -223,7 +235,12 @@ data/backups/<nom>/
 
 **Le nom est déduit automatiquement** : l'application envoie `Authorization:
 Bearer JETON:prénom_nom`, construit à partir du prénom et du nom du profil.
-Aucune saisie n'est demandée. Un appareil neuf retrouve seul son dossier grâce
+Aucune saisie n'est demandée. Le dossier est recalculé à **chaque** sauvegarde :
+corriger le prénom ou le nom dans Profil déplace les suivantes vers
+`<nouveau_prénom>_<nouveau_nom>/` ; l'ancien dossier reste sur le serveur,
+intact et toujours restaurable.
+
+Un appareil neuf retrouve seul son dossier grâce
 à `GET /folders`, et le prénom/nom du profil sont restaurés puis complétés
 depuis le nom du dossier. Sans nom connu, tout tombe dans
 `data/backups/default/` — les sauvegardes de plusieurs personnes s'y écrasent.
@@ -282,6 +299,10 @@ jamais saisi : il vient du profil.
   ressaisir. Les sauvegardes antérieures au nom de dossier (restées dans
   `default/`) sont retrouvées automatiquement. Si plusieurs personnes ont un
   dossier sur le serveur, le code à 4 chiffres identifie le bon.
+- La restauration **ne termine pas l'onboarding** : l'avancement du parcours
+  (`onboarding_done`, `onboarding_step`) ne voyage pas dans les sauvegardes, il
+  appartient au téléphone. Les étapes restantes s'enchaînent normalement, avec
+  le prénom et le nom déjà remplis.
 - Code à 4 chiffres oublié = enveloppe non rouvrable. L'application en crée une
   nouvelle avec un nouveau code ; l'ancienne reste sur le serveur, illisible.
 
@@ -328,6 +349,8 @@ Détails et historique des correctifs : `akiba_spec/REVUE_SECURITE.md`.
 | `401` | jeton différent de `SHARED_TOKEN` | recopier le jeton, puis `docker compose up -d` (un `restart` ne relit pas l'environnement) |
 | Sauvegardes mélangées entre deux personnes | même prénom + nom de profil, ou aucun nom (`default/`) | corriger le prénom et le nom dans Profil : le dossier du serveur en découle automatiquement |
 | Rapport PDF absent du serveur | ancien serveur qui refusait `pdf-base64` | mettre à jour `config_serveur/main.py` et recréer le conteneur |
+| Dépôt ou retrait SMS **non détecté**, aucune notification | autorisation **SMS** jamais accordée, ou retirée depuis les réglages d'Android | Profil → SMS → « Activer la détection » ; vérifier `adb shell dumpsys package com.akiba.app \| grep RECEIVE_SMS` (`granted=false` = rien ne peut arriver) |
+| Notification arrivée mais opération **absente** de la page Notifications | notification effacée sans être touchée alors que l'application restait en arrière-plan | corrigé : la boîte est relue à chaque retour au premier plan et à l'ouverture de la page. Si rien n'apparaît, vérifier `READ_SMS` (`granted=false` = aucune relecture possible) |
 | `flutter test` : fichier verrouillé `sqlcipher.dll` | processus précédent encore actif | relancer la commande |
 
 ---

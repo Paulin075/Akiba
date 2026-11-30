@@ -1,6 +1,10 @@
 import 'dart:convert';
 
+import 'package:crypto/crypto.dart';
+
 import '../../data/akiba_store.dart';
+import '../../data/models/transaction_record.dart';
+import 'sms_parser.dart';
 
 /// Un SMS financier détecté mais **pas encore confirmé**.
 ///
@@ -52,6 +56,7 @@ class PendingSms {
 abstract final class PendingSmsStore {
   /// Clé de la table `settings` (donc dans la base chiffrée).
   static const String settingsKey = 'pending_sms_queue';
+  static const String handledKeysSetting = 'handled_sms_keys';
 
   static const int maxItems = 20;
 
@@ -68,11 +73,18 @@ abstract final class PendingSmsStore {
     } catch (_) {
       return const <PendingSms>[];
     }
-    return items
-        .where(
-          (PendingSms item) => reference.difference(item.receivedAt) <= maxAge,
-        )
+    final List<PendingSms> active = items
+        .where((PendingSms item) {
+          final Duration age = reference.difference(item.receivedAt);
+          return !age.isNegative && age <= maxAge;
+        })
         .toList(growable: false);
+    for (final PendingSms item in items) {
+      if (!active.any((PendingSms candidate) => candidate.id == item.id)) {
+        await markHandled(store, item.body);
+      }
+    }
+    return active;
   }
 
   /// Ajoute un SMS détecté ; renvoie la file à jour.
@@ -89,7 +101,28 @@ abstract final class PendingSmsStore {
     if (text.isEmpty) return load(store);
     final DateTime stamp = receivedAt ?? DateTime.now();
     List<PendingSms> items = await load(store, now: stamp);
-    final bool known = items.any((PendingSms item) => item.body.trim() == text);
+    final String key = deduplicationKey(text);
+    final Set<String> handled = await _handledKeys(store);
+    bool known =
+        handled.contains(key) ||
+        items.any((PendingSms item) => deduplicationKey(item.body) == key);
+    final String? reference = SmsParser.parseOne(text)?.reference;
+    if (!known && reference != null) {
+      try {
+        final List<TransactionRecord> transactions = await store.transactions(
+          limit: 10000,
+        );
+        known = transactions.any((TransactionRecord transaction) {
+          final String note = (transaction.note ?? '').toUpperCase();
+          return RegExp(
+            '\\b${RegExp.escape(reference.toUpperCase())}\\b',
+          ).hasMatch(note);
+        });
+      } catch (_) {
+        // A newly detected SMS must still be reviewable if history is unavailable.
+      }
+      if (known) await markHandled(store, text);
+    }
     if (!known) {
       items = <PendingSms>[
         PendingSms(
@@ -99,7 +132,12 @@ abstract final class PendingSmsStore {
         ),
         ...items,
       ];
-      if (items.length > maxItems) items = items.sublist(0, maxItems);
+      if (items.length > maxItems) {
+        for (final PendingSms discarded in items.skip(maxItems)) {
+          await markHandled(store, discarded.body);
+        }
+        items = items.sublist(0, maxItems);
+      }
       await _write(store, items);
     }
     return items;
@@ -107,8 +145,17 @@ abstract final class PendingSmsStore {
 
   /// Retire une entrée traitée (validée ou ignorée) ; renvoie la file à jour.
   static Future<List<PendingSms>> remove(AkibaStore store, String id) async {
+    final List<PendingSms> current = await load(store);
+    PendingSms? removed;
+    for (final PendingSms item in current) {
+      if (item.id == id) {
+        removed = item;
+        break;
+      }
+    }
+    if (removed != null) await markHandled(store, removed.body);
     final List<PendingSms> items = <PendingSms>[
-      for (final PendingSms item in await load(store))
+      for (final PendingSms item in current)
         if (item.id != id) item,
     ];
     await _write(store, items);
@@ -117,7 +164,61 @@ abstract final class PendingSmsStore {
 
   /// Vide la file (suppression de compte, tests).
   static Future<void> clear(AkibaStore store) async {
+    for (final PendingSms item in await load(store)) {
+      await markHandled(store, item.body);
+    }
     await _write(store, const <PendingSms>[]);
+  }
+
+  /// Cleared/confirmed/ignored messages stay handled without keeping their
+  /// bodies. References are preferred; a digest is the fallback.
+  static Future<void> markHandled(AkibaStore store, String body) async {
+    final String key = deduplicationKey(body);
+    final Set<String> keys = await _handledKeys(store);
+    if (!keys.add(key)) return;
+    final List<String> bounded = keys.toList(growable: false);
+    await _writeHandledKeys(
+      store,
+      bounded.length <= 2000 ? bounded : bounded.sublist(bounded.length - 2000),
+    );
+  }
+
+  static Future<bool> wasHandled(AkibaStore store, String body) async =>
+      (await _handledKeys(store)).contains(deduplicationKey(body));
+
+  static String deduplicationKey(String body) {
+    final SmsDraft? draft = SmsParser.parseOne(body);
+    final String? reference = draft?.reference?.trim().toUpperCase();
+    if (reference != null && reference.isNotEmpty) {
+      final String operator = (draft?.operator ?? 'unknown').toLowerCase();
+      return 'ref:$operator:$reference';
+    }
+    final String normalized = body
+        .toLowerCase()
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    return 'body:${sha256.convert(utf8.encode(normalized))}';
+  }
+
+  static Future<Set<String>> _handledKeys(AkibaStore store) async {
+    try {
+      final String? raw = await store.setting(handledKeysSetting);
+      final Object? decoded = raw == null ? null : jsonDecode(raw);
+      return decoded is List ? decoded.whereType<String>().toSet() : <String>{};
+    } catch (_) {
+      return <String>{};
+    }
+  }
+
+  static Future<void> _writeHandledKeys(
+    AkibaStore store,
+    List<String> keys,
+  ) async {
+    try {
+      await store.setSetting(handledKeysSetting, jsonEncode(keys));
+    } catch (_) {
+      // Same fallback as the pending queue when storage is unavailable.
+    }
   }
 
   static Future<void> _write(AkibaStore store, List<PendingSms> items) async {

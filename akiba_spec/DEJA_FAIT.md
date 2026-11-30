@@ -2416,7 +2416,9 @@ dossier ni le prénom/nom n'étaient retrouvés seuls.
   `settings.load()` relit le profil contenu dans la sauvegarde, puis
   `labProfileFromFolder()` complète les champs vides depuis le nom du dossier
   (`Akouvi_Kossi` → « Akouvi », « Kossi »). Le dossier retenu est mémorisé dans
-  `lab_user` pour que les sauvegardes suivantes y retournent.
+  `lab_user` pour que les sauvegardes suivantes y retournent — corrigé à
+  l'étape 43 : le dossier est recalculé depuis le profil, `lab_user` ne sert
+  plus que de repli quand le profil est vide.
 - **Documentation** : `README.md` (section 8 : nom automatique, route
   `/folders` ; section 9 : restauration sur appareil neuf ; dépannage),
   `config_serveur/README_INSTALLATION.md` (plus de champ « nom de dossier »,
@@ -2429,3 +2431,147 @@ dossier ni le prénom/nom n'étaient retrouvés seuls.
 et le nom viennent du serveur »), `test/home_lab_setup_test.dart` (7) et
 `test/auto_backup_test.dart` (2). Reste à confirmer sur le téléphone et sur le
 serveur de la box (`docker compose up -d --build`).
+
+## Étape 43 — Le dossier suit le profil, et la restauration n'arrête plus l'onboarding (29/11/2026)
+
+**Signalement** : les README annonçaient qu'un prénom ou un nom corrigé dans
+Profil changeait le dossier du serveur, mais `lab_user` le figeait dès la
+première sauvegarde. Et après une restauration depuis le serveur, l'onboarding
+ne se poursuivait pas : on atterrissait directement sur le tableau de bord.
+
+- **Dossier recalculé** : `labFolderName()` prend le prénom + nom du profil et
+  ne lit `lab_user` qu'en repli quand le profil est encore vide (appareil neuf,
+  dossier retrouvé par `GET /folders`). Renommer le profil déplace donc les
+  sauvegardes suivantes ; l'ancien dossier reste sur le serveur.
+- **Onboarding non terminé par une restauration** : `onboarding_done` et
+  `onboarding_step` sont ajoutés à `BackupService.excludedSettings` — ils
+  n'entrent plus dans une enveloppe et ne sont plus rejoués à la restauration.
+  `LocalRestorePage` remet explicitement `onboarding_done` à faux après
+  `settings.load()`, et `OnboardingFlow._openLocalRestore()` recopie le prénom
+  et le nom restaurés dans les champs de l'étape identité, qui bloquait sinon
+  sur « Indiquez votre nom ».
+- **Documentation** : `README.md` (sections 8 et 9),
+  `config_serveur/README_INSTALLATION.md` (sections 5 et 6) : le dossier suit
+  le profil, l'ancien reste intact, et la restauration n'arrête pas le parcours.
+
+**Vérifications** : `flutter analyze` sans issue ; tests
+`test/lab_user_folder_test.dart` (7, dont « renommer le profil change le
+dossier » et le repli `lab_user`) et `test/onboarding_local_restore_test.dart`
+(4, dont « appareil neuf » qui vérifie `onboarding_done` à faux après
+restauration).
+
+## Étape 44 — Libellé de l'aperçu IA et vrai SMS Moov Money (29/11/2026)
+
+**Signalements** : sous « Aperçu IA », l'accueil affichait « Conseils
+personnalisés · module M12 » — un numéro de module interne, sans valeur pour la
+personne. Et un vrai dépôt Moov Money reçu le 29/11/2026 n'a produit ni
+détection ni notification.
+
+- **Libellé** : `ai_footnote` devient « Conseils personnalisés » (en : « Personal
+  tips ») ; plus aucun code de module dans l'interface.
+- **Cause du SMS non détecté** : sur le téléphone, `RECEIVE_SMS` était
+  `granted=false` — le récepteur `SmsReceiver` n'était jamais appelé (aucune
+  ligne `AKIBA_SMS` dans le journal). Le filtre lui-même reconnaissait le
+  message : diffusion du SMS réel après octroi de l'autorisation →
+  « SMS financier reconnu, notification 4101 postée ».
+- **Analyse corrigée quand même** : la référence venait de « POINTS DE
+  FIDELITE » (`ELITE`, parce que le mot contient « id ») et le correspondant de
+  « de FIDELITE ». `SmsParser` borne désormais les mots-clés (`\b`) et lit
+  « Expéditeur : … » ; un numéro n'est pas proposé comme nom de tiers. Le SMS
+  réel donne 200 FCFA en entrée, référence `041113198345`.
+- **État affiché fiable** : Profil relit `Permission.sms` à l'ouverture et au
+  retour dans l'application (`_syncSmsPermission`), pour ne plus afficher
+  « Détection automatique active » quand l'autorisation a été retirée depuis les
+  réglages d'Android.
+- **Documentation** : `akiba_spec/tester_detection_sms.md` (SMS Moov réel dans
+  le tableau, section « Rien ne se passe : vérifier l'autorisation ») et
+  `README.md` (dépannage SMS non détecté).
+
+**Vérifications** : `flutter analyze` sans issue ; `test/pending_sms_test.dart`
+(SMS Moov réel : 200 FCFA, entrée, Flooz, référence `041113198345`),
+`test/sms_welcome_test.dart` et `test/core_test.dart` → 69 tests verts. Sur le
+téléphone : autorisation accordée par `pm grant`, SMS réel diffusé par le banc
+d'essai, notification postée (journal `AKIBA_SMS`).
+
+## Étape 46 — Page Notifications vide après un envoi d'argent (30/11/2026)
+
+**Signalement** : après un envoi d'argent, la notification AKIBA arrive, mais
+la page Notifications s'ouvre vide.
+
+- **Cause** : les vrais SMS d'envoi Moov Money du téléphone disent
+  « Transfert reussi. » et « Beneficiaire: 22899703820 ». Le parseur ne
+  connaissait que « reçu » et « Expéditeur » : le sens restait inconnu,
+  `SmsDetector.isFinancialSms` renvoyait faux, `_onSms` sortait sans rien
+  écrire — alors que le filtre natif, plus permissif, avait posté la
+  notification.
+- **Sens déduit du mot le plus proche du montant** : les accroches
+  publicitaires (« Cumulez des POINTS DE FIDELITE… ») ne faussent plus le
+  classement. `transfert reussi` / `beneficiaire` = sortie ; `transfert recu` /
+  `expediteur` = entrée. Le numéro du bénéficiaire n'est pas un nom de tiers.
+- **Plus de page vide** : un SMS remis par la notification native entre
+  toujours dans la file. Si le sens reste indécis, la fiche affiche « Sens à
+  vérifier » avec les choix Entrée / Sortie au lieu d'être inutilisable.
+- **Notification** : titre « Transfert envoyé · Moov Money » pour
+  « transfert reussi » / « bénéficiaire », au lieu d'« Opération détectée ».
+
+**Vérifications** : `flutter analyze` ciblé sans issue ; `pending_sms_test.dart`
+(27 tests, dont les deux SMS Moov réels du 30/11/2026 : 300 FCFA en sortie pour
+`041115330162`, 300 FCFA en entrée pour `041115209294`) et
+`sms_welcome_test.dart` ; APK debug compilée et installée sur le téléphone.
+
+## Étape 47 — Heure des SMS à midi partout (30/11/2026)
+
+**Signalement** : les fiches de la page Notifications affichaient « 12:00 »
+pour toutes les opérations.
+
+- **Cause** : `SmsParser.parseOne` ne lisait aucune heure et retombait sur
+  `now?.hour ?? 12`, avec des minutes forcées à zéro quand l'analyse venait de
+  la page ou de la modale sans date de référence.
+- **Lecture de l'heure du message** : le parseur reconnaît désormais
+  `14h35`, `14:35` et `Date: 29/11/2026 22:34:31`. Sans heure écrite, c'est
+  l'heure réelle du SMS (réception, ou date de la boîte pour M13) qui sert de
+  repli — jamais midi.
+- **Chaîne complète** : `sms_notifications_page.dart` et
+  `pending_sms_sheet.dart` passent `now: item.receivedAt` / `pending.receivedAt`.
+
+**Vérifications** : deux cas « Heure des SMS » dans `pending_sms_test.dart` ;
+`flutter analyze` ciblé sans issue ; 78 tests verts.
+
+## Étape 48 — Opération absente quand la notification est effacée (30/11/2026)
+
+**Signalement** : après un envoi, la notification AKIBA ouvre bien la page
+Notifications ; mais si on efface la notification sans la toucher et qu'on
+revient dans l'application, l'opération n'apparaît pas dans la file.
+
+- **Cause** : la file n'était alimentée que par le clic sur la notification
+  (`consumePendingSms` / `onNewIntent`) ou par le scan de la boîte au tout
+  premier affichage de la coquille (`initState`). Une application encore en
+  mémoire au moment du SMS ne relisait donc jamais la boîte en revenant au
+  premier plan, et la notification effacée ne portait plus le texte.
+- **Relecture au premier plan** : `AkibaShell` observe le cycle de vie ; à
+  chaque `AppLifecycleState.resumed` elle rejoue `_syncSms()` (Intent en
+  attente → scan `READ_SMS` depuis le dernier scan → file et pastille).
+- **Relecture à l'ouverture de la page** : `_openNotifications` (pastille de
+  l'accueil et onglet Notifications) **ouvre la page tout de suite** avec la
+  file connue, puis resynchronise ; la page se recharge ensuite d'elle-même si
+  un SMS a été ajouté. Un SMS arrivé application ouverte sans notification
+  touchée y figure donc aussi.
+- **Vraie version de file** : la page était rechargée sur le nombre d'entrées
+  (`queueVersion: count`), donc un contenu remplacé par un autre à nombre égal
+  ne se voyait pas. Elle reçoit maintenant `_queueVersion`, incrémentée quand
+  l'empreinte des identifiants de la file change (avec un garde-fou pour ne pas
+  boucler : la page rappelle le rafraîchissement, l'empreinte est alors égale).
+- **Notification touchée** : l'arrivée par le flux `akiba/sms_events` affiche
+  la page puis relit la boîte, pour rattraper un second SMS dont la
+  notification a été écrasée (un seul identifiant de notification, 4101).
+- **Pas de doublon** : la déduplication par référence (ou empreinte du corps)
+  et `_smsSyncRunning` empêchent deux relectures simultanées d'ajouter deux
+  fois la même opération. Aucune écriture comptable automatique.
+
+**Vérifications** : `flutter analyze` ciblé sans issue ; `pending_sms_test.dart`,
+`core_test.dart` et `sms_welcome_test.dart` → 78 tests verts ; APK debug
+compilée et réinstallée sur le téléphone (`lastUpdateTime=2026-11-30 15:38:38`).
+README complété (aperçu avec captures dans `akiba_spec/captures/`, ligne SMS et
+entrée de dépannage). Reste à confirmer sur le téléphone avec un vrai envoi :
+effacer la notification, revenir dans l'application, vérifier que la fiche
+apparaît avec la bonne heure.

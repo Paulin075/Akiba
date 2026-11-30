@@ -717,14 +717,69 @@ Reste ouvert : rendu visuel de la transition et des messages non observé sur ap
 - Verifie : `flutter analyze` sans issue ; `test/lab_user_folder_test.dart` (6 tests) ; `test/onboarding_local_restore_test.dart` (4 tests) ; serveur lance localement (8099) et interroge : dossier `mamadou/`, rapport `reports/`, `GET /report` = `%PDF`, sauvegarde intacte, second nom = 404, format inconnu = 400, `GET /folders` = liste des noms.
 - Reste a verifier sur telephone : envoi reel du rapport vers `192.168.1.99:8080` (le serveur doit recevoir `main.py` mis a jour : `docker compose up -d --build`), et creation du dossier nominatif apres la premiere sauvegarde.
 - Reste a faire si voulu : route `DELETE` cote serveur (la suppression de compte signale aujourd'hui le serveur comme « non joignable » puisque la methode n'existe pas), et purge automatique des dossiers inactifs.
-- Reste a faire si voulu : lecture de la boite de reception SMS (retrouver un message dont la notification ET l'ouverture de l'app ont ete manquees).
+- Lecture de la boite de reception SMS : implementee a l'Etape 45 (M13), essai appareil encore a faire.
 
 ### Etape 42 - Nom du dossier et identite restaures sans saisie (29/11/2026)
 
-- Fait : champ « Nom du dossier sur le serveur » **retire** de Profil → Sauvegardes → Home Lab (et paramètre `user` de `HomeLabSetup.activateToken`). Le nom du dossier vient du prenom + nom du profil, memorise automatiquement dans `lab_user`.
+- Fait : champ « Nom du dossier sur le serveur » **retire** de Profil → Sauvegardes → Home Lab (et paramètre `user` de `HomeLabSetup.activateToken`). Le nom du dossier vient du prenom + nom du profil ; `lab_user` le memorisait alors et le figeait (corrige a l'Etape 43 : le dossier est recalcule du profil, `lab_user` n'est plus qu'un repli).
 - Fait : route serveur `GET /folders` (alias `/users`) qui annonce les dossiers nominatifs (nom, taille, date) sans leur contenu ; `BackupService.listRemoteFolders()`. Un jeton dedie n'annonce que son propre dossier.
 - Fait : la restauration depuis l'onboarding retrouve seul le dossier (`JETON:<dossier>`), puis le code a 4 chiffres tranche si plusieurs dossiers existent (`BackupService.opensWithCode`). Repli `default/` conserve.
 - Fait : prenom et nom recuperes automatiquement apres restauration (`settings.load()` puis `labProfileFromFolder()`), et dossier retenu memorise pour les sauvegardes suivantes.
 - Fait : docs mises a jour (`README.md`, `config_serveur/README_INSTALLATION.md`, `config_serveur/commandes_activation.txt`, ce fichier, `DEJA_FAIT.md` Etape 42).
 - Verifie : `flutter analyze` sans issue ; 19 tests verts (`lab_user_folder_test` 6, `onboarding_local_restore_test` 4, `home_lab_setup_test` 7, `auto_backup_test` 2) ; serveur relance localement : `GET /folders` liste `mamadou` sans contenu, `GET /` inchange.
 - Reste a verifier sur telephone / box : `main.py` doit etre recopie sur la box puis `docker compose up -d --build` (sinon `/folders` repond 404 et la restauration garde l'ancien comportement) ; creation du dossier nominatif sans saisie ; restauration reelle sur un appareil neuf.
+
+### Etape 43 - Le dossier suit le profil et la restauration n'arrete plus l'onboarding (29/11/2026)
+
+- Fait : `labFolderName()` derive le dossier du prenom + nom du profil a chaque sauvegarde ; `lab_user` ne sert plus que de repli quand le profil est vide. Corriger le prenom/nom dans Profil change donc le dossier des sauvegardes suivantes (l'ancien reste sur le serveur), comme l'annoncaient les README.
+- Fait : `onboarding_done` et `onboarding_step` exclus des enveloppes (`BackupService.excludedSettings`) et remis a faux par `LocalRestorePage` : une sauvegarde faite apres l'onboarding ne termine plus l'onboarding de l'appareil qui restaure.
+- Fait : `OnboardingFlow._openLocalRestore()` recopie le prenom et le nom restaures dans les champs de l'etape identite (sinon l'etape 4 demandait « Indiquez votre nom » alors que le profil etait rempli).
+- Fait : docs alignees (`README.md` sections 8 et 9, `config_serveur/README_INSTALLATION.md` sections 5 et 6, ce fichier, `DEJA_FAIT.md` Etape 43).
+- Verifie : `flutter analyze` sans issue ; `test/lab_user_folder_test.dart` (7 tests) ; `test/onboarding_local_restore_test.dart` (4 tests).
+- Reste a verifier sur telephone : restauration reelle depuis la box puis poursuite du parcours jusqu'au bouton « Entrer dans AKIBA », et deplacement du dossier apres un changement de nom dans Profil.
+
+### Etape 44 - Libelle de l'apercu IA et vrai SMS Moov Money (29/11/2026)
+
+- Fait : « Conseils personnalises · module M12 » devient « Conseils personnalises » (`ai_footnote`, fr et en) : plus aucun code de module dans l'interface.
+- Diagnostique : le depot Moov du 29/11/2026 n'a pas ete vu parce que `RECEIVE_SMS` etait `granted=false` sur le telephone (aucune ligne `AKIBA_SMS`). Autorisation accordee (`pm grant`), SMS reel rediffuse par le banc d'essai → notification postee.
+- Fait : `SmsParser` borne les mots-cles de reference (`\b`, sinon « FIDELITE » donnait la reference « ELITE ») et lit « Expediteur : … » au lieu de « de FIDELITE » ; un numero n'est pas propose comme tiers. Test de regression avec le SMS Moov reel (200 FCFA, entree, Flooz, ref `041113198345`).
+- Fait : Profil relit `Permission.sms` a l'ouverture et au retour dans l'app (`_syncSmsPermission`) : plus de « Detection active » alors que l'autorisation a ete retiree depuis les reglages Android.
+- Fait : docs (`akiba_spec/tester_detection_sms.md`, depannage `README.md`, ce fichier, `DEJA_FAIT.md` Etape 44).
+- Verifie : `flutter analyze` sans issue ; `pending_sms_test`, `sms_welcome_test`, `core_test` → 69 tests verts ; telephone : notification postee pour le SMS reel (journal `AKIBA_SMS`).
+- Reste a verifier avec une APK reconstruite : reconnaissance du SMS par l'analyse Dart corrigee (reference et libelle), et fiche preremplie a l'ouverture de la notification.
+
+### Etape 45 - Sens des operations SMS et extraction M13 (29/11/2026)
+
+- Fait : les mots de sortie explicites (retrait, transfert envoyé, débit) priment sur les accroches publicitaires parlant d'un reçu ; modale synchronisée pour ne pas perdre l'ouverture lors de deux arrivées simultanées.
+- Fait : M13 relit sur Android jusqu'à 200 SMS reçus dans les 30 derniers jours, uniquement avec l'autorisation READ_SMS ; les identifiants déjà vérifiés sont mémorisés dans les réglages chiffrés, et seuls les SMS financiers vont dans la file de validation.
+- Fait : les messages retrouvés restent à confirmer dans la modale ; aucun mouvement comptable automatique. README mis à jour.
+- Vérifié : tests ciblés `pending_sms_test.dart` et `sms_welcome_test.dart` (18 tests verts, dont retrait/transfert sortant précédé de texte publicitaire). `flutter analyze` ciblé à relancer après la dernière retouche du repli vide.
+- Reste à vérifier : compilation APK Android et essai sur téléphone avec un SMS ancien, puis un dépôt et un retrait réels ; vérifier le comportement si READ_SMS est refusé ou désactivé.
+
+### Etape 46 - Page Notifications vide apres un envoi d'argent (30/11/2026)
+
+- Diagnostique : les vrais SMS d'envoi Moov Money disent « Transfert reussi. » et « Beneficiaire: ... » ; le parseur ne connaissait que « recu » et « Expediteur ». Le message n'etait donc pas classable, `SmsDetector.isFinancialSms` le rejetait, la file restait vide et la page Notifications s'ouvrait vide alors que la notification native etait bien postee.
+- Fait : `SmsParser` deduit le sens du mot le plus proche du montant (au lieu du premier mot du message) et reconnait `transfert reussi`, `transfert reussit`, `beneficiaire` (sortie) ainsi que `transfert recu`, `expediteur` (entree). Le numero du beneficiaire n'est pas propose comme nom de tiers.
+- Fait : un SMS venu de la notification native entre toujours dans la file, meme si le sens reste indecis ; la fiche affiche « Sens a verifier » avec les choix Entree / Sortie, au lieu d'une page vide.
+- Fait : la notification Android annonce « Transfert envoye » pour « transfert reussi » / « beneficiaire » (au lieu de « Operation detectee »).
+- Verifie : `flutter analyze` cible sans issue ; `pending_sms_test` (27 tests, dont les deux SMS Moov reels du 30/11/2026) ; `sms_welcome_test` ; APK debug compilee et installee sur le telephone.
+- Reste a verifier sur telephone : un vrai envoi d'argent puis un vrai depot, notification touchee → fiche presente et confirmable.
+
+### Etape 47 - Heure des SMS a midi partout (30/11/2026)
+
+- Diagnostique : `SmsParser.parseOne` ne lisait aucune heure et retombait sur `now?.hour ?? 12` (minutes forcees a zero) : toutes les fiches affichaient 12:00.
+- Fait : le parseur lit `14h35`, `14:35` et `Date: 29/11/2026 22:34:31` ; sans heure dans le message, il prend l'heure reelle du SMS (reception, ou date de la boite pour M13). La page Notifications et la modale transmettent `receivedAt`.
+- Verifie : deux cas « Heure des SMS » dans `pending_sms_test.dart` ; `flutter analyze` cible sans issue ; 78 tests verts.
+- Reste a verifier sur telephone : fiche d'un vrai SMS avec l'heure exacte.
+
+### Etape 48 - Operation absente quand la notification est effacee (30/11/2026)
+
+- Diagnostique : la file n'etait remplie qu'au clic sur la notification (`consumePendingSms` / `onNewIntent`) ou au tout premier affichage de la coquille (`initState`). Une application encore en memoire ne relisait pas la boite en revenant au premier plan, donc un SMS dont la notification etait effacee n'apparaissait jamais.
+- Fait : `AkibaShell` observe le cycle de vie et rejoue `_syncSms()` a chaque retour au premier plan (Intent en attente -> scan READ_SMS depuis le dernier scan -> file et pastille).
+- Fait : ouvrir la page Notifications (pastille de l'accueil ou onglet) affiche la page **tout de suite**, puis resynchronise ; la page se recharge d'elle-meme si un SMS a ete ajoute.
+- Fait : la page ne se recharge plus sur le nombre d'entrees (`queueVersion: count`) mais sur `_queueVersion`, incrementee quand l'empreinte des identifiants de la file change : un contenu remplace par un autre a nombre egal recharge aussi l'affichage.
+- Fait : une notification touchee (`akiba/sms_events`) affiche la page puis relit la boite, pour rattraper un second SMS dont la notification a ete ecrasee (identifiant 4101 unique).
+- Fait : `_smsSyncRunning` et la deduplication par reference (ou empreinte du corps) evitent les doublons ; aucune ecriture comptable automatique.
+- Fait : README (aperçu avec captures dans `akiba_spec/captures/`, ligne SMS, entree de depannage).
+- Verifie : `flutter analyze` cible sans issue ; `pending_sms_test`, `core_test`, `sms_welcome_test` -> 78 tests verts.
+- Reste a verifier sur telephone : envoi reel, notification effacee sans la toucher, retour dans l'app -> la fiche doit apparaitre dans la page Notifications ; puis verification que la page se met a jour sans la rouvrir quand un second SMS arrive.
