@@ -9,6 +9,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.BitmapFactory
 import android.os.Build
 import android.provider.Telephony
 import android.util.Log
@@ -106,6 +107,13 @@ class SmsReceiver : BroadcastReceiver() {
         val detected = describeTransaction(body)
         val notification = builder
             .setSmallIcon(R.drawable.ic_stat_akiba)
+            // Grande icone : le logo AKIBA **en couleur**. Android la reduit a
+            // 64 dp et c'est la seule image de la notification ou les motifs
+            // dores et orange du cochon restent visibles ; la petite icone,
+            // elle, n'utilise que son canal alpha (silhouette teintee).
+            .setLargeIcon(
+                BitmapFactory.decodeResource(context.resources, R.drawable.ic_notif_akiba)
+            )
             .setContentTitle("${detected.first} · ${detected.second}")
             .setContentText("Touchez pour vérifier et confirmer cette opération dans AKIBA.")
             .setStyle(

@@ -1836,7 +1836,7 @@ Vérification après précision du libellé du bouton : `flutter analyze` sans p
 **Cause réelle** : `LocalNotifications.ensureReady` initialisait `flutter_local_notifications` avec `AndroidInitializationSettings('@mipmap/ic_launcher')`. Le greffon valide l’icône par `getIdentifier(nom, "drawable", paquet)` : `ic_launcher` n’existe qu’en `mipmap`, la résolution renvoyait 0, `initialize` répondait `invalid_icon` et `_ready` restait faux. Comme `permissionGranted()` commençait par `if (!await ensureReady()) return false;`, **toutes** les lectures (statut du Profil, reprogrammation, bienvenue, planification) concluaient « non autorisé » sans jamais interroger le système. Le défaut n’était donc ni POST_NOTIFICATIONS ni le canal : c’était un faux négatif fabriqué par l’initialisation.
 
 **Correctifs**
-- Icône dédiée `android/app/src/main/res/drawable/ic_stat_akiba.png` (96 px, silhouette du cochon teintée par le système), utilisée par `AndroidInitializationSettings('ic_stat_akiba')` et par `icon:` des notifications `akiba_accueil`, `akiba_rappels` et `akiba_repas`.
+- Icône dédiée `ic_stat_akiba`, utilisée par `AndroidInitializationSettings('ic_stat_akiba')` et par `icon:` des notifications `akiba_accueil`, `akiba_rappels` et `akiba_repas` ; depuis l'Étape 49 c'est une silhouette blanche de 24 dp, déclinée par densité (`drawable-mdpi` à `-xxxhdpi`).
 - `platformPermissionState()` lit `areNotificationsEnabled()` du `NotificationManager` **sans** passer par l’initialisation ; `null` signifie « illisible », jamais « refusé ». `permissionGranted()` s’appuie dessus et ne retombe sur `permission_handler` qu’en dernier recours.
 - `background_reminders.dart` (isolate Workmanager) portait la même icône invalide : il initialise et affiche désormais avec `ic_stat_akiba`, sinon les rappels de repas en arrière-plan échouaient aussi silencieusement.
 - `requestPermission()` ne renvoie plus faux quand l’initialisation échoue (tentative au mieux puis relecture de l’état réel) ; `show()` fournit l’icône explicitement et ne dépend plus de `_ready` ; `androidChannelEnabled()` n’exige plus l’initialisation.
@@ -2575,3 +2575,45 @@ README complété (aperçu avec captures dans `akiba_spec/captures/`, ligne SMS 
 entrée de dépannage). Reste à confirmer sur le téléphone avec un vrai envoi :
 effacer la notification, revenir dans l'application, vérifier que la fiche
 apparaît avec la bonne heure.
+
+## Étape 49 — Icône de notification peu lisible, trop grande, sans logo couleur (30/11/2026)
+
+**Signalement** : dans la barre d'état et le volet des notifications, l'icône
+AKIBA se voyait mal, paraissait plus grande que celle des autres applications,
+et aucune version en couleur du logo n'apparaissait.
+
+- **Ce qui était utilisé** : `drawable/ic_stat_akiba.png`, un bitmap unique de
+  96 px (donc rangé en `mdpi`) reprenant le logo complet — cochon noir à motifs
+  dorés et orange surmonté de la caurie — dont le dessin occupait 90 % de la
+  toile, sans marge.
+- **Pourquoi une petite icône ne peut pas être colorée** : Android n'exploite
+  que le **canal alpha** d'une petite icône de notification, puis applique la
+  teinte (blanc dans la barre d'état). Les motifs dorés et orange n'y
+  apparaissent donc jamais, seules les silhouettes ressortent. La couleur n'est
+  possible que sur la **grande icône**, celle affichée à gauche du texte dans le
+  volet.
+- **Nouvelle petite icône** : variante de `assets/brand/akiba_mark_dark.png`
+  (variante claire du logo, même canal alpha que `akiba_mark_light.png`), remplie
+  en blanc et ajustée dans une grille de 24 dp avec 2 dp de marge — le retrait
+  des icônes système. Elle garde le logo **entier**, caurie comprise ; l'essai
+  précédent, limité au cochon seul, a été abandonné.
+- **Nouvelle grande icône** : `drawable-*/ic_notif_akiba.png`, le logo AKIBA
+  **en couleur** (cochon noir, zigzags dorés, triangles terracotta) dérivé de
+  `akiba_mark_light.png`, fond transparent, grille de 64 dp avec 2 dp de marge.
+- **Une image par densité** pour les deux : `drawable-mdpi` (24 / 64 px),
+  `-hdpi` (36 / 96), `-xhdpi` (48 / 128), `-xxhdpi` (72 / 192) et `-xxxhdpi`
+  (96 / 256). L'ancien fichier unique de `drawable/` est supprimé : plus de
+  redimensionnement d'un bitmap de mauvaise densité.
+- **Code** : `SmsReceiver.notify` pose
+  `.setLargeIcon(BitmapFactory.decodeResource(context.resources, R.drawable.ic_notif_akiba))`
+  sur le canal `akiba_sms`. Rien d'autre à changer : `akiba_accueil` et
+  `akiba_rappels` (Dart) résolvent toujours `'ic_stat_akiba'`, et les rappels
+  n'ont pas de grande icône.
+
+**Vérifications** : `flutter build apk --debug` OK (41,6 s) ; `aapt2 dump
+resources` liste `0x7f080080 drawable/ic_notif_akiba` et `0x7f080081
+drawable/ic_stat_akiba`, chacun avec ses cinq densités ; APK réinstallée sur le
+téléphone ; notification de test postée (`com.akiba.action.DEBUG_SMS`) et relue
+par `dumpsys notification` : `icon=Icon(typ=RESOURCE pkg=com.akiba.app
+id=0x7f080081)` et `android.largeIcon=Icon(typ=BITMAP size=96x96)`. Aspect réel
+dans la barre d'état et le volet restant à constater à l'œil sur l'appareil.
