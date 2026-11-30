@@ -103,15 +103,48 @@ class SmsReceiver : BroadcastReceiver() {
             @Suppress("DEPRECATION")
             Notification.Builder(context)
         }
+        val detected = describeTransaction(body)
         val notification = builder
-            .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle("Nouveau SMS financier")
-            .setContentText("Touchez pour vérifier et confirmer l’opération.")
+            .setSmallIcon(R.drawable.ic_stat_akiba)
+            .setContentTitle("${detected.first} · ${detected.second}")
+            .setContentText("Touchez pour vérifier et confirmer cette opération dans AKIBA.")
+            .setStyle(
+                Notification.BigTextStyle()
+                    .bigText("${detected.first} détecté sur ${detected.second}. " +
+                        "Ouvrez AKIBA pour vérifier les détails et confirmer.")
+            )
+            .setCategory(Notification.CATEGORY_MESSAGE)
             .setAutoCancel(true)
             .setContentIntent(pending)
             .build()
         manager.notify(NOTIFICATION_ID, notification)
         Log.i(TAG, "SMS financier reconnu, notification $NOTIFICATION_ID postée")
+    }
+
+    /** Résumé déterministe du type, sans révéler montant ni texte du SMS. */
+    private fun describeTransaction(body: String): Pair<String, String> {
+        val text = body.lowercase()
+        val type = when {
+            listOf("retrait", "retiré", "retire", "débit", "debit", "débité",
+                "debite", "paiement", "payé", "paye", "prélèvement", "prelevement")
+                .any(text::contains) -> "Retrait / paiement"
+            listOf("transfert envoyé", "transfert envoye", "transfert reussi",
+                "transfert réussi", "virement émis", "virement emis",
+                "beneficiaire", "bénéficiaire", "envoyé", "envoye",
+                "transféré", "transfere")
+                .any(text::contains) -> "Transfert envoyé"
+            listOf("dépôt", "depot", "reçu", "recu", "crédit", "credit",
+                "crédité", "credite", "versement")
+                .any(text::contains) -> "Dépôt reçu"
+            else -> "Opération détectée"
+        }
+        val source = when {
+            text.contains("flooz") || text.contains("moov") -> "Moov Money"
+            text.contains("mixx") || text.contains("yas") -> "Mixx by Yas"
+            text.contains("orabank") -> "Orabank"
+            else -> "votre compte"
+        }
+        return type to source
     }
 
     private fun notificationsAllowed(context: Context): Boolean {
