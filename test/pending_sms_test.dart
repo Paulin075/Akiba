@@ -216,6 +216,26 @@ void main() {
       expect(await PendingSmsStore.load(other, now: now), isEmpty);
     });
 
+    test(
+      'un SMS de la boîte daté plus tôt ne fait pas disparaître les récents',
+      () async {
+        // La relecture de la boîte ajoute des SMS avec leur date de réception,
+        // donc parfois avant une entrée déjà en file : celle-ci doit rester.
+        final AkibaStore store = _MemoryStore();
+        final DateTime now = DateTime.now();
+
+        await PendingSmsStore.add(store, _mixx, receivedAt: now);
+        final List<PendingSms> queue = await PendingSmsStore.add(
+          store,
+          _flooz,
+          receivedAt: now.subtract(const Duration(minutes: 5)),
+        );
+
+        expect(queue, hasLength(2));
+        expect(await PendingSmsStore.load(store), hasLength(2));
+      },
+    );
+
     test('clear vide la file', () async {
       final AkibaStore store = _MemoryStore();
       await PendingSmsStore.add(store, _flooz);

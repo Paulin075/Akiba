@@ -90,6 +90,17 @@ void main() {
       expect(SmsEntryIntent.fromDraft(mixx)!.income, isFalse);
     });
 
+    test('la marque de l’émetteur permet de reconnaître un corps générique', () {
+      const String body = 'Depot recu de 8 500 FCFA. Reference TX445566.';
+      const String smsFromMixx = 'MIXX BY YAS\n$body';
+      const String smsFromOrabank = 'ORABANK\n$body';
+
+      expect(SmsDetector.isFinancialSms(smsFromMixx), isTrue);
+      expect(SmsParser.parseOne(smsFromMixx)?.operator, 'Mixx by Yas');
+      expect(SmsDetector.isFinancialSms(smsFromOrabank), isTrue);
+      expect(SmsParser.parseOne(smsFromOrabank)?.operator, 'Orabank');
+    });
+
     test('un message non financier ou sans montant est ignoré', () {
       expect(
         SmsDetector.isFinancialSms('Mixx by Yas vous souhaite une bonne fête.'),

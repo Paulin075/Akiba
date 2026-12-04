@@ -15,6 +15,7 @@
             android:exported="true">
             <intent-filter>
                 <action android:name="com.akiba.action.DEBUG_SMS"/>
+                <action android:name="com.akiba.action.DEBUG_APP_NOTIFICATION"/>
             </intent-filter>
         </receiver>
     </application>

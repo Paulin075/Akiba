@@ -69,7 +69,7 @@ class _AkibaShellState extends State<AkibaShell> with WidgetsBindingObserver {
   /// page pour rien quand rien n'a bougé.
   String _queueFingerprint = '';
 
-  StreamSubscription<String>? _smsSubscription;
+  StreamSubscription<SmsBatch>? _smsSubscription;
 
   /// Empêche deux relectures simultanées de la boîte de réception (démarrage
   /// et retour au premier plan peuvent se chevaucher).
@@ -91,11 +91,11 @@ class _AkibaShellState extends State<AkibaShell> with WidgetsBindingObserver {
         settings: widget.settings,
       );
     });
-    // SMS reçu pendant que l'application tourne : seul un appui sur la
-    // notification parvient ici (le récepteur ne diffuse pas les SMS).
-    _smsSubscription = SmsBridge.messages.listen((String body) async {
-      await _onSms(body, fromNotification: true);
-      if (mounted) setState(() => _index = 4);
+    // SMS reçu pendant que l'application tourne : le récepteur prévient ici,
+    // même si la notification n'est pas touchée (elle peut être effacée).
+    _smsSubscription = SmsBridge.messages.listen((SmsBatch batch) async {
+      await _addBatch(batch);
+      if (batch.open && mounted) setState(() => _index = 4);
       // Un autre SMS a pu arriver sans que sa notification soit touchée : la
       // boîte est relue après l'affichage de la page.
       unawaited(_syncSms());
@@ -122,9 +122,9 @@ class _AkibaShellState extends State<AkibaShell> with WidgetsBindingObserver {
     super.dispose();
   }
 
-  /// Relecture complète : SMS en attente dans l'Intent de la notification,
-  /// puis messages de la boîte de réception arrivés depuis le dernier scan,
-  /// puis mise à jour de la file affichée.
+  /// Relecture complète : file native (récepteur Android), puis messages de la
+  /// boîte de réception arrivés depuis le dernier scan quand `READ_SMS` est
+  /// accordé, puis mise à jour de la file affichée.
   Future<void> _syncSms() async {
     if (_smsSyncRunning) return;
     _smsSyncRunning = true;
@@ -137,11 +137,22 @@ class _AkibaShellState extends State<AkibaShell> with WidgetsBindingObserver {
     }
   }
 
+  /// Vide la file native chiffrée (SMS reçus application fermée, ou dont la
+  /// notification a été effacée). Elle ne dépend ni de `READ_SMS` ni d'un
+  /// appui sur la notification : c'est le filet de sécurité principal.
   Future<void> _consumePendingSms() async {
-    final String? body = await SmsBridge.consumePending();
-    if (body == null || !mounted) return;
-    await _onSms(body, fromNotification: true);
-    if (mounted) setState(() => _index = 4);
+    final SmsBatch batch = await SmsBridge.consumePending();
+    if (batch.isEmpty) return;
+    await _addBatch(batch);
+    if (batch.open && mounted) setState(() => _index = 4);
+  }
+
+  /// Met chaque texte du lot dans la file de validation (aucune écriture
+  /// comptable, déduplication par `PendingSmsStore`).
+  Future<void> _addBatch(SmsBatch batch) async {
+    for (final String body in batch.bodies) {
+      await _onSms(body, fromNotification: true);
+    }
   }
 
   /// Relit la file persistée, met à jour la pastille et la version de file.
@@ -212,6 +223,12 @@ class _AkibaShellState extends State<AkibaShell> with WidgetsBindingObserver {
     final List<Map<String, Object?>> chronological = rows.reversed.toList();
     for (final Map<String, Object?> row in chronological) {
       final String body = '${row['body'] ?? ''}'.trim();
+      final String sender = '${row['sender'] ?? ''}'.trim();
+      final String candidate = body.isNotEmpty &&
+              !SmsDetector.isFinancialSms(body) &&
+              sender.isNotEmpty
+          ? '$sender\n$body'
+          : body;
       final Object? rawDate = row['date'];
       final int? timestamp = (rawDate as num?)?.toInt();
       if (timestamp == null ||
@@ -220,10 +237,10 @@ class _AkibaShellState extends State<AkibaShell> with WidgetsBindingObserver {
           ).isBefore(previousScan)) {
         continue;
       }
-      if (SmsDetector.isFinancialSms(body)) {
+      if (SmsDetector.isFinancialSms(candidate)) {
         await PendingSmsStore.add(
           widget.store,
-          body,
+          candidate,
           receivedAt: DateTime.fromMillisecondsSinceEpoch(timestamp),
         );
       }

@@ -51,7 +51,8 @@ class PendingSms {
 /// - au plus [maxItems] entrées, les plus récentes d'abord ;
 /// - un même texte n'est jamais enregistré deux fois ;
 /// - au-delà de [maxAge] jours, une entrée est oubliée (elle n'a plus de sens
-///   comptable et occuperait la file indéfiniment) ;
+///   comptable et occuperait la file indéfiniment) ; une entrée datée du futur
+///   (horloge décalée) reste en revanche affichée ;
 /// - aucune écriture si la base est indisponible (repli silencieux).
 abstract final class PendingSmsStore {
   /// Clé de la table `settings` (donc dans la base chiffrée).
@@ -73,11 +74,13 @@ abstract final class PendingSmsStore {
     } catch (_) {
       return const <PendingSms>[];
     }
+    // Une date dans le futur (horloge décalée) n'invalide pas l'entrée : seule
+    // l'ancienneté fait oublier un extrait.
     final List<PendingSms> active = items
-        .where((PendingSms item) {
-          final Duration age = reference.difference(item.receivedAt);
-          return !age.isNegative && age <= maxAge;
-        })
+        .where(
+          (PendingSms item) =>
+              reference.difference(item.receivedAt) <= maxAge,
+        )
         .toList(growable: false);
     for (final PendingSms item in items) {
       if (!active.any((PendingSms candidate) => candidate.id == item.id)) {
@@ -100,7 +103,10 @@ abstract final class PendingSmsStore {
     final String text = body.trim();
     if (text.isEmpty) return load(store);
     final DateTime stamp = receivedAt ?? DateTime.now();
-    List<PendingSms> items = await load(store, now: stamp);
+    // Toujours « maintenant » : une relecture datée (SMS de la boîte) ne doit
+    // pas faire passer les entrées déjà en file pour des entrées futures, ni
+    // les marquer comme traitées.
+    List<PendingSms> items = await load(store);
     final String key = deduplicationKey(text);
     final Set<String> handled = await _handledKeys(store);
     bool known =

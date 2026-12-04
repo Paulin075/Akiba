@@ -18,10 +18,10 @@ import android.util.Log
  * Récepteur des SMS financiers (Flooz, Mixx by Yas, banques).
  *
  * Rôle strictement limité : reconnaître un SMS de dépôt/crédit ou de
- * retrait/débit, puis afficher une notification **sans montant** qui ouvre
- * l'application sur la fiche préremplie. Le texte du SMS n'est pas écrit sur
- * disque : il voyage uniquement dans l'Intent de la notification, et le
- * montant n'est extrait qu'une fois l'application ouverte (analyse Dart).
+ * retrait/débit, déposer le texte dans la file chiffrée [PendingSmsVault],
+ * puis afficher une notification **sans montant** qui ouvre l'application sur
+ * la fiche préremplie. Le montant n'est extrait qu'une fois l'application
+ * ouverte (analyse Dart) ; aucune écriture comptable ici.
  */
 class SmsReceiver : BroadcastReceiver() {
 
@@ -51,7 +51,16 @@ class SmsReceiver : BroadcastReceiver() {
             Log.i(TAG, "expéditeur non financier, ignoré: $sender")
             return
         }
-        notify(context, body)
+        // Le texte est mis à l'abri **avant** la notification : l'effacer, ou ne
+        // jamais la toucher, ne perd plus l'opération. Rien n'est écrit en
+        // clair (chiffrement AES-GCM, cf. PendingSmsVault).
+        PendingSmsVault.append(context, sender, body)
+        notify(context, sender, body)
+        // Application ouverte : Flutter est prévenu tout de suite, sans attendre
+        // un retour au premier plan (le système ne diffuse jamais ce SMS).
+        context.sendBroadcast(
+            Intent(ACTION_DETECTED).setPackage(context.packageName)
+        )
     }
 
     private fun isFinancialSms(sender: String, body: String): Boolean {
@@ -66,7 +75,7 @@ class SmsReceiver : BroadcastReceiver() {
         return hasCurrency && hasAmount
     }
 
-    private fun notify(context: Context, body: String) {
+    private fun notify(context: Context, sender: String, body: String) {
         if (!notificationsAllowed(context)) {
             Log.i(TAG, "notification non autorisée (permission ou réglage) " +
                 ": SMS reconnu mais rien affiché")
@@ -88,6 +97,7 @@ class SmsReceiver : BroadcastReceiver() {
         val open = Intent(context, MainActivity::class.java).apply {
             action = ACTION_OPEN
             putExtra(EXTRA_SMS_BODY, body)
+            putExtra(EXTRA_SMS_SENDER, sender)
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or
                 Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
@@ -104,16 +114,9 @@ class SmsReceiver : BroadcastReceiver() {
             @Suppress("DEPRECATION")
             Notification.Builder(context)
         }
-        val detected = describeTransaction(body)
-        val notification = builder
+        val detected = describeTransaction(sender, body)
+        val notificationBuilder = builder
             .setSmallIcon(R.drawable.ic_stat_akiba)
-            // Grande icone : le logo AKIBA **en couleur**. Android la reduit a
-            // 64 dp et c'est la seule image de la notification ou les motifs
-            // dores et orange du cochon restent visibles ; la petite icone,
-            // elle, n'utilise que son canal alpha (silhouette teintee).
-            .setLargeIcon(
-                BitmapFactory.decodeResource(context.resources, R.drawable.ic_notif_akiba)
-            )
             .setContentTitle("${detected.first} · ${detected.second}")
             .setContentText("Touchez pour vérifier et confirmer cette opération dans AKIBA.")
             .setStyle(
@@ -124,14 +127,19 @@ class SmsReceiver : BroadcastReceiver() {
             .setCategory(Notification.CATEGORY_MESSAGE)
             .setAutoCancel(true)
             .setContentIntent(pending)
-            .build()
+        // La grande icône est le logo du service identifié. Pour les autres
+        // banques financières, on n'affiche pas un logo qui ne leur appartient pas.
+        detected.third?.let { icon ->
+            notificationBuilder.setLargeIcon(BitmapFactory.decodeResource(context.resources, icon))
+        }
+        val notification = notificationBuilder.build()
         manager.notify(NOTIFICATION_ID, notification)
         Log.i(TAG, "SMS financier reconnu, notification $NOTIFICATION_ID postée")
     }
 
     /** Résumé déterministe du type, sans révéler montant ni texte du SMS. */
-    private fun describeTransaction(body: String): Pair<String, String> {
-        val text = body.lowercase()
+    private fun describeTransaction(sender: String, body: String): Triple<String, String, Int?> {
+        val text = "$sender $body".lowercase()
         val type = when {
             listOf("retrait", "retiré", "retire", "débit", "debit", "débité",
                 "debite", "paiement", "payé", "paye", "prélèvement", "prelevement")
@@ -146,13 +154,15 @@ class SmsReceiver : BroadcastReceiver() {
                 .any(text::contains) -> "Dépôt reçu"
             else -> "Opération détectée"
         }
-        val source = when {
-            text.contains("flooz") || text.contains("moov") -> "Moov Money"
-            text.contains("mixx") || text.contains("yas") -> "Mixx by Yas"
-            text.contains("orabank") -> "Orabank"
-            else -> "votre compte"
+        val (source, icon) = when {
+            text.contains("flooz") || text.contains("moov") ->
+                "Moov Money" to R.drawable.logo_flooz
+            text.contains("mixx") || text.contains("yas") ->
+                "Mixx by Yas" to R.drawable.logo_mixx
+            text.contains("orabank") -> "Orabank" to R.drawable.logo_orabank
+            else -> "votre compte" to null
         }
-        return type to source
+        return Triple(type, source, icon)
     }
 
     private fun notificationsAllowed(context: Context): Boolean {
@@ -182,7 +192,11 @@ class SmsReceiver : BroadcastReceiver() {
             SmsReceiver().handle(context, sender, body)
 
         const val ACTION_OPEN = "com.akiba.action.SMS_OPEN"
+
+        /** Broadcast interne (application seulement) : un SMS attend en file. */
+        const val ACTION_DETECTED = "com.akiba.action.SMS_DETECTED"
         const val EXTRA_SMS_BODY = "akiba.sms.body"
+        const val EXTRA_SMS_SENDER = "akiba.sms.sender"
         const val CHANNEL_ID = "akiba_sms"
         const val NOTIFICATION_ID = 4101
 
