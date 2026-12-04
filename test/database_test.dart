@@ -79,6 +79,60 @@ void main() {
       db.close();
     });
 
+    test('la migration v3 préserve comptes et transactions', () {
+      final Database legacy = sqlite3.openInMemory();
+      legacy.execute('''
+        CREATE TABLE accounts (
+          id TEXT PRIMARY KEY,
+          name TEXT NOT NULL,
+          brand TEXT NOT NULL,
+          is_archived INTEGER NOT NULL DEFAULT 0,
+          created_at TEXT NOT NULL
+        )
+      ''');
+      legacy.execute('''
+        CREATE TABLE transactions (
+          id TEXT PRIMARY KEY,
+          account_id TEXT NOT NULL REFERENCES accounts(id),
+          amount INTEGER NOT NULL
+        )
+      ''');
+      legacy.execute('''
+        CREATE VIEW v_account_balances AS
+        SELECT a.id, a.name, a.brand, a.is_archived, a.created_at,
+          COALESCE(SUM(t.amount), 0) AS balance
+        FROM accounts a LEFT JOIN transactions t ON t.account_id = a.id
+        GROUP BY a.id
+      ''');
+      legacy.execute(
+        "INSERT INTO accounts VALUES ('mixx', 'Mixx by Yas', 'mixxByYas', 0, '2026-11-19T10:15:00Z')",
+      );
+      legacy.execute(
+        "INSERT INTO transactions VALUES ('tx-1', 'mixx', 12500)",
+      );
+      legacy.execute('PRAGMA user_version = 3');
+
+      AkibaSchema.migrate(legacy);
+
+      final ResultSet account = legacy.select(
+        'SELECT id, name, brand, custom_logo_data FROM accounts',
+      );
+      final ResultSet transaction = legacy.select(
+        'SELECT id, account_id, amount FROM transactions',
+      );
+      final ResultSet balance = legacy.select(
+        'SELECT balance FROM v_account_balances WHERE id = ?',
+        <Object?>['mixx'],
+      );
+      expect(account.single['id'], 'mixx');
+      expect(account.single['brand'], 'mixxByYas');
+      expect(account.single['custom_logo_data'], isNull);
+      expect(transaction.single['id'], 'tx-1');
+      expect(transaction.single['account_id'], 'mixx');
+      expect(balance.single['balance'], 12500);
+      legacy.dispose();
+    });
+
     test('une clé invalide est refusée', () {
       expect(
         () => AkibaDatabase.openEncrypted(path, keyHex: 'trop-court'),
@@ -246,7 +300,7 @@ void main() {
       expect(accounts.length, 4);
       expect(
         accounts.map((Account a) => a.brand).toSet(),
-        AccountBrand.values.toSet(),
+        AccountBrand.predefined.toSet(),
       );
     });
 

@@ -22,7 +22,7 @@ class SqliteAkibaStore implements AkibaStore {
   final Database _db;
 
   static const String _accountColumns =
-      'id, name, brand, is_archived, created_at';
+      'id, name, brand, is_archived, created_at, custom_logo_data';
 
   @override
   Future<DashboardSnapshot> loadDashboard({int recentLimit = 5}) async {
@@ -176,6 +176,7 @@ class SqliteAkibaStore implements AkibaStore {
         a.id AS a_id,
         a.name AS a_name,
         a.brand AS a_brand,
+        a.custom_logo_data AS a_custom_logo_data,
         a.is_archived AS a_is_archived,
         a.created_at AS a_created_at
       FROM transactions t
@@ -386,11 +387,12 @@ class SqliteAkibaStore implements AkibaStore {
     _db.execute(
       '''
       INSERT INTO accounts ($_accountColumns)
-      VALUES (?, ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET
         name = excluded.name,
         brand = excluded.brand,
-        is_archived = excluded.is_archived
+        is_archived = excluded.is_archived,
+        custom_logo_data = excluded.custom_logo_data
       ''',
       <Object?>[
         account.id,
@@ -398,6 +400,7 @@ class SqliteAkibaStore implements AkibaStore {
         account.brand.name,
         account.archived ? 1 : 0,
         account.createdAt.toUtc().toIso8601String(),
+        account.customLogoData,
       ],
     );
   }
@@ -717,6 +720,7 @@ class SqliteAkibaStore implements AkibaStore {
         a.id AS a_id,
         a.name AS a_name,
         a.brand AS a_brand,
+        a.custom_logo_data AS a_custom_logo_data,
         a.is_archived AS a_is_archived,
         a.created_at AS a_created_at
       FROM transactions t
@@ -736,6 +740,7 @@ class SqliteAkibaStore implements AkibaStore {
       id: row['a_id']! as String,
       name: row['a_name']! as String,
       brand: AccountBrand.fromStorage(row['a_brand']! as String),
+      customLogoData: row['a_custom_logo_data'] as String?,
       archived: (row['a_is_archived']! as int) != 0,
       createdAt: DateTime.parse(row['a_created_at']! as String),
     ),
@@ -784,6 +789,7 @@ class SqliteAkibaStore implements AkibaStore {
     id: row['id']! as String,
     name: row['name']! as String,
     brand: AccountBrand.fromStorage(row['brand']! as String),
+    customLogoData: row['custom_logo_data'] as String?,
     archived: (row['is_archived']! as int) != 0,
     createdAt: DateTime.parse(row['created_at']! as String),
   );

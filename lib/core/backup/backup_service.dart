@@ -501,17 +501,20 @@ class BackupService {
       knownParties.add(party.id);
     }
 
-    final Set<String> knownAccounts = (await _store.accounts())
-        .map((Account a) => a.id)
-        .toSet();
+    final Map<String, Account> knownAccounts = <String, Account>{
+      for (final Account account in await _store.accounts())
+        account.id: account,
+    };
     for (final Object? row in (payload['accounts'] as List<dynamic>? ?? [])) {
       final Account account = Account.fromRow(
         Map<String, Object?>.from(row! as Map),
       );
-      if (knownAccounts.add(account.id)) {
-        await _store.saveAccount(account);
-        accounts++;
-      }
+      // Le même ID garde les transactions liées. La sauvegarde reste la
+      // source de vérité pour le nom, le type et le logo du compte, même si
+      // l'installation cible a déjà recréé les comptes par défaut.
+      if (!knownAccounts.containsKey(account.id)) accounts++;
+      await _store.saveAccount(account);
+      knownAccounts[account.id] = account;
     }
 
     for (final Object? row in (payload['debts'] as List<dynamic>? ?? [])) {
@@ -542,7 +545,7 @@ class BackupService {
       final TransactionRecord record = TransactionRecord.fromRow(
         Map<String, Object?>.from(row! as Map),
       );
-      if (!knownAccounts.contains(record.accountId)) continue;
+      if (!knownAccounts.containsKey(record.accountId)) continue;
       if (!knownTransactions.add(record.id)) continue;
       await _store.saveTransaction(
         TransactionRecord(
@@ -558,7 +561,7 @@ class BackupService {
           thirdPartyId: knownParties.contains(record.thirdPartyId)
               ? record.thirdPartyId
               : null,
-          transferAccountId: knownAccounts.contains(record.transferAccountId)
+          transferAccountId: knownAccounts.containsKey(record.transferAccountId)
               ? record.transferAccountId
               : null,
           savingsPotId: knownPots.contains(record.savingsPotId)

@@ -39,6 +39,7 @@ import '../../data/akiba_store.dart';
 import '../assistant/ai_settings_sheet.dart';
 import '../assistant/assistant_sheet.dart';
 import '../backup/backup_center.dart';
+import 'accounts_services_page.dart';
 import '../report/report_preview.dart';
 import '../sms/sms_review_sheet.dart';
 
@@ -86,11 +87,33 @@ class _ProfileScreenState extends State<ProfileScreen>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _syncSmsPermission();
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) _refreshNotificationPermission();
+    if (state == AppLifecycleState.resumed) {
+      _refreshNotificationPermission();
+      _syncSmsPermission();
+    }
+  }
+
+  /// Le drapeau `permission_sms` n'est qu'un reflet de l'autorisation système,
+  /// qui peut être retirée depuis les réglages d'Android sans passer par
+  /// AKIBA. On relit donc l'état réel à l'ouverture et au retour dans
+  /// l'application : sinon Profil affichait « Détection automatique active »
+  /// alors que le récepteur ne recevait plus rien (dépôt non détecté, aucune
+  /// notification). Aucune demande n'est faite ici, seulement une lecture.
+  Future<void> _syncSmsPermission() async {
+    if (!Platform.isAndroid) return;
+    try {
+      final bool granted = (await Permission.sms.status).isGranted;
+      if (granted == _s.flag('permission_sms')) return;
+      await _s.setFlag('permission_sms', granted);
+      if (mounted) setState(() {});
+    } catch (_) {
+      // Greffon indisponible : le drapeau garde sa valeur.
+    }
   }
 
   Future<void> _refreshNotificationPermission() async {
@@ -514,6 +537,17 @@ class _ProfileScreenState extends State<ProfileScreen>
     setState(() {});
   }
 
+  Future<void> _openAccountsServices() async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (BuildContext context) => AccountsServicesPage(
+          store: widget.store,
+          onChanged: widget.revision.bump,
+        ),
+      ),
+    );
+  }
+
   /// Déconnexion explicite du compte Google lié.
   ///
   /// La session et le jeton durable sont retirés (coffre du système), mais les
@@ -682,6 +716,31 @@ class _ProfileScreenState extends State<ProfileScreen>
                     spacing: AkibaSpacing.lg,
                     runSpacing: AkibaSpacing.lg,
                     children: <Widget>[
+                      _tile(
+                        c,
+                        tileWidth,
+                        title: 'Comptes et services',
+                        icon: Icons.account_balance_wallet_outlined,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: <Widget>[
+                            Text(
+                              'Renommez vos comptes, choisissez leur logo ou '
+                              'ajoutez un type personnalisé.',
+                              style: AkibaTypography.legend.copyWith(
+                                color: c.textMuted,
+                                height: 1.4,
+                              ),
+                            ),
+                            const SizedBox(height: AkibaSpacing.md),
+                            OutlinedButton.icon(
+                              onPressed: _openAccountsServices,
+                              icon: const Icon(Icons.tune_rounded, size: 18),
+                              label: const Text('Gérer les comptes'),
+                            ),
+                          ],
+                        ),
+                      ),
                       _tile(
                         c,
                         tileWidth,
@@ -1547,10 +1606,9 @@ class _ProfileScreenState extends State<ProfileScreen>
       try {
         final LabTokenStore tokens = const SecureLabTokenStore();
         final String token = await tokens.read();
-        final bool deleted = await BackupService(real).deleteRemote(
-          url: labUrl,
-          token: labBearerToken(token, _s),
-        );
+        final bool deleted = await BackupService(
+          real,
+        ).deleteRemote(url: labUrl, token: labBearerToken(token, _s));
         if (!deleted) missed.add('serveur Home Lab');
       } catch (_) {
         missed.add('serveur Home Lab');

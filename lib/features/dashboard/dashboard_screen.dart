@@ -595,8 +595,7 @@ class _AccountsStrip extends StatelessWidget {
     final List<AccountBalance> shown = <AccountBalance>[
       for (final AccountBrand brand in _order)
         for (final AccountBalance account in accounts)
-          if (account.account.brand == brand)
-            account,
+          if (account.account.brand == brand) account,
     ].take(3).toList(growable: false);
 
     return Column(
@@ -623,7 +622,13 @@ class _AccountsStrip extends StatelessWidget {
                   // Logo officiel du support (Flooz, Mixx by Yas, Orabank) :
                   // l'icône générique ne sert qu'au liquide, qui n'a pas de
                   // marque.
-                  leading: shown[i].account.brand.iconAsset == null
+                  leading: shown[i].account.customLogoData != null
+                      ? BrandLogo(
+                          brand: shown[i].account.brand,
+                          size: BrandLogoSize.regular,
+                          customLogoData: shown[i].account.customLogoData,
+                        )
+                      : shown[i].account.brand.iconAsset == null
                       ? null
                       : Image.asset(
                           shown[i].account.brand.iconAsset!,

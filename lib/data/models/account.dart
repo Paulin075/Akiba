@@ -11,6 +11,7 @@ class Account {
     required this.brand,
     required this.createdAt,
     this.archived = false,
+    this.customLogoData,
   });
 
   final String id;
@@ -19,13 +20,25 @@ class Account {
   final bool archived;
   final DateTime createdAt;
 
-  Account copyWith({String? name, AccountBrand? brand, bool? archived}) {
+  /// Logo choisi par la personne, encodé en base64 dans la base chiffrée.
+  final String? customLogoData;
+
+  Account copyWith({
+    String? name,
+    AccountBrand? brand,
+    bool? archived,
+    String? customLogoData,
+    bool clearCustomLogoData = false,
+  }) {
     return Account(
       id: id,
       name: name ?? this.name,
       brand: brand ?? this.brand,
       archived: archived ?? this.archived,
       createdAt: createdAt,
+      customLogoData: clearCustomLogoData
+          ? null
+          : (customLogoData ?? this.customLogoData),
     );
   }
 
@@ -33,6 +46,7 @@ class Account {
     'id': id,
     'name': name,
     'brand': brand.name,
+    'custom_logo_data': customLogoData,
     'is_archived': archived ? 1 : 0,
     'created_at': createdAt.toUtc().toIso8601String(),
   };
@@ -41,6 +55,7 @@ class Account {
     id: row['id']! as String,
     name: row['name']! as String,
     brand: AccountBrand.fromStorage(row['brand']! as String),
+    customLogoData: row['custom_logo_data'] as String?,
     archived: (row['is_archived']! as int) != 0,
     createdAt: DateTime.parse(row['created_at']! as String),
   );

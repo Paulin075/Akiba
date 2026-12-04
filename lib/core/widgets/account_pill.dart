@@ -42,7 +42,11 @@ class AccountPill extends StatelessWidget {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
-              BrandLogo(brand: account.brand, size: BrandLogoSize.compact),
+              BrandLogo(
+                brand: account.brand,
+                size: BrandLogoSize.compact,
+                customLogoData: account.customLogoData,
+              ),
               const SizedBox(width: AkibaSpacing.sm),
               Text(
                 account.name,

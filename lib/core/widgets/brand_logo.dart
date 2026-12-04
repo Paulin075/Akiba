@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 
 import '../../data/models/account_brand.dart';
@@ -15,6 +18,7 @@ extension AccountBrandPresentation on AccountBrand {
     AccountBrand.flooz => Icons.smartphone_rounded,
     AccountBrand.mixxByYas => Icons.phone_android_rounded,
     AccountBrand.orabank => Icons.account_balance_rounded,
+    AccountBrand.custom => Icons.account_balance_wallet_outlined,
   };
 }
 
@@ -62,10 +66,12 @@ class BrandLogo extends StatelessWidget {
     super.key,
     required this.brand,
     this.size = BrandLogoSize.regular,
+    this.customLogoData,
   });
 
   final AccountBrand brand;
   final BrandLogoSize size;
+  final String? customLogoData;
 
   @override
   Widget build(BuildContext context) {
@@ -81,6 +87,15 @@ class BrandLogo extends StatelessWidget {
     final double width = wide ? value * 2 : value * scale;
     final double height = value * scale;
     final double padding = wide ? value * 0.03 : value * 0.04;
+    Uint8List? customBytes;
+    try {
+      final String? encoded = customLogoData;
+      if (encoded != null && encoded.isNotEmpty) {
+        customBytes = base64Decode(encoded);
+      }
+    } catch (_) {
+      customBytes = null;
+    }
 
     return Container(
       width: width,
@@ -97,7 +112,23 @@ class BrandLogo extends StatelessWidget {
         boxShadow: c.cardShadow,
       ),
       clipBehavior: Clip.antiAlias,
-      child: brand.asset == null
+      child: customBytes != null
+          ? Image.memory(
+              customBytes,
+              fit: BoxFit.contain,
+              filterQuality: FilterQuality.high,
+              errorBuilder:
+                  (
+                    BuildContext context,
+                    Object error,
+                    StackTrace? stackTrace,
+                  ) => Icon(
+                    brand.fallbackIcon,
+                    size: value * 0.55,
+                    color: c.terracotta,
+                  ),
+            )
+          : brand.asset == null
           ? Icon(brand.fallbackIcon, size: value * 0.55, color: c.terracotta)
           : Image.asset(
               brand.asset!,
@@ -128,6 +159,7 @@ class AccountBadge extends StatelessWidget {
     super.key,
     required this.brand,
     this.name,
+    this.customLogoData,
     this.subtitle,
     this.amountLabel,
     this.amountColor,
@@ -140,6 +172,7 @@ class AccountBadge extends StatelessWidget {
 
   /// Nom du compte ; par défaut le nom du support.
   final String? name;
+  final String? customLogoData;
 
   /// Précision affichée sous le nom (« Mobile money », « Compte courant »…).
   final String? subtitle;
@@ -166,7 +199,7 @@ class AccountBadge extends StatelessWidget {
 
     final Widget content = Row(
       children: <Widget>[
-        BrandLogo(brand: brand, size: size),
+        BrandLogo(brand: brand, size: size, customLogoData: customLogoData),
         const SizedBox(width: AkibaSpacing.md),
         Expanded(
           child: Column(

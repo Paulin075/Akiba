@@ -7,7 +7,7 @@ import 'package:sqlite3/sqlite3.dart';
 /// `v_account_balances` les recalcule à partir des transactions.
 abstract final class AkibaSchema {
   /// Version courante du schéma.
-  static const int version = 3;
+  static const int version = 4;
 
   /// Applique les migrations manquantes (idempotent).
   static void migrate(Database db) {
@@ -141,6 +141,27 @@ abstract final class AkibaSchema {
           is_settled INTEGER NOT NULL DEFAULT 0 CHECK (is_settled IN (0, 1)),
           created_at TEXT NOT NULL
         )
+      ''');
+    }
+
+    if (current < 4) {
+      // La personnalisation du logo ne modifie ni l'identifiant du compte ni
+      // les références des transactions existantes.
+      db.execute('ALTER TABLE accounts ADD COLUMN custom_logo_data TEXT');
+      db.execute('DROP VIEW IF EXISTS v_account_balances');
+      db.execute('''
+        CREATE VIEW v_account_balances AS
+        SELECT
+          a.id AS id,
+          a.name AS name,
+          a.brand AS brand,
+          a.custom_logo_data AS custom_logo_data,
+          a.is_archived AS is_archived,
+          a.created_at AS created_at,
+          COALESCE(SUM(t.amount), 0) AS balance
+        FROM accounts a
+        LEFT JOIN transactions t ON t.account_id = a.id
+        GROUP BY a.id
       ''');
     }
 

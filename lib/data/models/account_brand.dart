@@ -6,7 +6,8 @@ enum AccountBrand {
   liquide('Liquide', null),
   flooz('Flooz', 'assets/logos/flooz.jpg'),
   mixxByYas('Mixx by Yas', 'assets/logos/mixx.png'),
-  orabank('Orabank', 'assets/logos/orabank.png');
+  orabank('Orabank', 'assets/logos/orabank.png'),
+  custom('Personnalisé', null);
 
   const AccountBrand(this.label, this.asset);
 
@@ -15,6 +16,15 @@ enum AccountBrand {
 
   /// Logo officiel (`null` : emblème dessiné, cas du liquide).
   final String? asset;
+
+  /// Marques fournies par AKIBA ; les types personnalisés sont créés depuis
+  /// la page Comptes et services et ne sont pas proposés à l'onboarding.
+  static const List<AccountBrand> predefined = <AccountBrand>[
+    AccountBrand.liquide,
+    AccountBrand.flooz,
+    AccountBrand.mixxByYas,
+    AccountBrand.orabank,
+  ];
 
   /// Version **carrée** du logo, pour les tuiles d'icône (accueil).
   ///

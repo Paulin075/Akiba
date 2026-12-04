@@ -316,7 +316,10 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
                 child: AccountBadge(
                   brand: item.account.brand,
                   name: item.account.name,
-                  subtitle: item.account.brand.label,
+                  customLogoData: item.account.customLogoData,
+                  subtitle: item.account.brand == AccountBrand.custom
+                      ? 'Personnalisé'
+                      : item.account.brand.label,
                   amountLabel: AkibaMoney.format(item.balance, masked: masked),
                   onTap: () => _editAccount(item),
                   // Appui sur la somme : modification directe du solde.
@@ -866,6 +869,7 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
         id: existing?.account.id ?? 'acc-${now.microsecondsSinceEpoch}',
         name: draft.name,
         brand: draft.brand,
+        customLogoData: existing?.account.customLogoData,
         createdAt: existing?.account.createdAt ?? now,
       ),
     );
@@ -2037,11 +2041,20 @@ class _AccountDialogState extends State<_AccountDialog> {
             DropdownButtonFormField<AccountBrand>(
               initialValue: _brand,
               decoration: _input(c, 'Support'),
+              // Les types personnalisés se créent depuis « Comptes et
+              // services » ; ici on ne choisit que les supports fournis.
+              // Un compte personnalisé déjà existant garde son type affiché
+              // afin que la liste corresponde à sa valeur sélectionnée.
               items: <DropdownMenuItem<AccountBrand>>[
-                for (final AccountBrand brand in AccountBrand.values)
+                for (final AccountBrand brand in AccountBrand.predefined)
                   DropdownMenuItem<AccountBrand>(
                     value: brand,
                     child: Text(brand.label),
+                  ),
+                if (_brand == AccountBrand.custom)
+                  DropdownMenuItem<AccountBrand>(
+                    value: AccountBrand.custom,
+                    child: Text(AccountBrand.custom.label),
                   ),
               ],
               onChanged: (AccountBrand? value) {

@@ -1073,7 +1073,11 @@ class _AccountRow extends StatelessWidget {
       padding: const EdgeInsets.symmetric(vertical: AkibaSpacing.sm),
       child: Row(
         children: <Widget>[
-          BrandLogo(brand: item.account.brand, size: BrandLogoSize.compact),
+          BrandLogo(
+            brand: item.account.brand,
+            size: BrandLogoSize.compact,
+            customLogoData: item.account.customLogoData,
+          ),
           const SizedBox(width: AkibaSpacing.md),
           Expanded(
             child: Text(
