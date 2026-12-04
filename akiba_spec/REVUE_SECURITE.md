@@ -1,6 +1,6 @@
 # REVUE_SECURITE — AKIBA
 
-Dernière mise à jour : **24/11/2026** · Périmètre examiné : Étapes **1.1 → 1.3**,
+Dernière mise à jour : **03/12/2026** · Périmètre examiné : Étapes **1.1 → 1.3**,
 **4** (saisie rapide), **5** (portefeuille), **6** (analyses), **7** (profil,
 PIN, biométrie, rappels), **8** (assistant IA, SMS, sauvegardes chiffrées) et
 **9** (onboarding, animations), **10** (revue complète, release Android et
@@ -8,7 +8,7 @@ Windows, devises et dettes), **11** (clé IA, cascade de modèles, règles des
 créances et dettes), **12** (quota IA, photo de profil chiffrée, Google Drive
 PKCE, Home Lab), **13** (identifiant OAuth branché hors dépôt, cinq thèmes
 persistants) et **15** (activation réelle du PIN, créances/dettes vocales,
-requête Google durcie, test de connexion Home Lab, démarrage allégé), dépôt
+requête Google durcie, test de connexion Home Lab, démarrage allégé), **50 → 52** (logos de notification, comptes et services, file native chiffrée des SMS), dépôt
 Flutter complet. Sur les points de sécurité, la §17 remplace la §16 pour
 `access_type` / `prompt`.
 
@@ -897,7 +897,7 @@ Points d'attention :
 | Permission de notification | La bienvenue n'est envoyée que si `permission_notifications` est vrai **et** si le système autorise (lecture réelle) ; sinon rien n'est affiché et l'application continue | ✅ (test + code) |
 | Permission SMS | `READ_SMS` + `RECEIVE_SMS` demandées uniquement à l'activation (onboarding ou Profil) ; Android ne délivre le broadcast qu'à une application qui détient `RECEIVE_SMS` | ✅ (non exercé sur appareil) |
 | Anti-usurpation | Le récepteur est déclaré `android:permission="android.permission.BROADCAST_SMS"` : une application tierce ne peut pas simuler un SMS financier ; seul le système (téléphonie) peut le déclencher | ✅ (code) |
-| Stockage du SMS | Aucun fichier, aucune base, aucune préférence : le texte voyage dans l'`Intent` (extrait retiré après lecture). Une fois la fiche fermée sans confirmation, rien ne subsiste | ✅ |
+| Stockage du SMS | **Mise à jour Étape 52** : le récepteur écrit le texte dans une file native (`PendingSmsVault`) chiffrée en AES-256-GCM, clé non exportable du Keystore Android, dans les préférences privées : aucun SMS en clair sur disque, et l'opération survit à une notification effacée. Vidée dès la remise à Dart (20 entrées au plus, oubli après 7 jours). Si le chiffrement échoue, rien n'est écrit | ✅ (constaté sur appareil : fichier chiffré puis vidé) |
 | Isolation de l'argent de tiers / créances | La fiche préremplie reste une saisie rapide normale : `isNeutral` (SMS « pour le compte de ») et les créances/dettes ne sont pas modifiés par cette étape | ✅ |
 | Erreurs silencieuses | Un SMS non reconnu, sans montant ou d'un opérateur inconnu est ignoré sans bruit ; l'échec d'affichage de notification est avalé (aucune donnée dans les journaux) | ✅ |
 | Chiffrement | Aucun nouveau stockage en clair : la base reste SQLCipher AES-256, les sauvegardes AES-256-GCM, les clés dans le coffre système | ✅ |
@@ -984,187 +984,194 @@ La notification ponctuelle de bienvenue est envoyée après relecture de l’aut
 | --- | --- |
 | Permission accordée + rappels actifs : clic appelle le scheduler, succès affiché sans faux refus | ✅ Test widget avec frontière injectable (pas une validation native) |
 | Bienvenue avec profil et permission active | ✅ Test widget, nom vérifié avant navigation; API native/canal non simulés |
-| Autorisation générale distincte du canal individuel Android | ✅ Code du diagnostic canal `akiba_rappels`; 🔒 `akiba_accueil` et livraison réelle à vérifier sur appareil/API 33+ |
-
----
-
-## 26. Cause du faux négatif d’autorisation Android (Étape 29)
-
-L’application répondait « Notifications non autorisées par le système » alors qu’Android affichait « Autorisé ». La permission n’était pas en cause : l’initialisation du greffon échouait parce que l’icône `@mipmap/ic_launcher` n’est pas une ressource `drawable` (`getIdentifier` renvoie 0, code `invalid_icon`), et `permissionGranted()` renvoyait faux dès que l’initialisation échouait. Aucun accès aux données financières n’est concerné; masquage, chiffrement, canaux et thèmes sont inchangés.
-
-| Contrôle | Résultat |
-| --- | --- |
-| Lecture de permission indépendante de l’initialisation (`areNotificationsEnabled`) | ✅ Code; test widget avec frontière injectée |
-| Accord système jamais contredit par `permission_handler` | ✅ Code; API native à constater sur appareil |
-| « Reprogrammer » et bienvenue avec miroir local périmé | ✅ 2 tests (widget + unitaire) |
-| Refus système simulé : aucun envoi même si le miroir est vrai | ✅ Test unitaire |
-| Icône `drawable/ic_stat_akiba` résolue et notification réellement affichée | 🔒 Appareil Android requis (aucun connecté) |
-
----
-
-## 27. Sauvegarde portable et Home Lab en deux étapes (Étape 30)
-
-La clé d'une sauvegarde portable reste dérivée par PBKDF2-HMAC-SHA256 (120 000 itérations) d'une identité Google ; aucune identité de dérivation n'est écrite dans l'enveloppe. Seules les métadonnées d'affichage (`account.id`, `account.email` normalisés) y figurent, pour nommer le compte attendu en cas de refus. L'identité est lue **hors ligne** dans le coffre système, ce qui supprime toute dépendance réseau pour déchiffrer. Le jeton Home Lab quitte les réglages SQLite pour `flutter_secure_storage` et l'ancienne valeur est migrée puis effacée ; il reste envoyé en en-tête `Authorization: Bearer`, jamais dans l'URL.
-
-| Contrôle | Résultat |
-| --- | --- |
-| E-mail normalisé (minuscules, sans espaces), identifiant stable conservé | ✅ Test unitaire |
-| Même compte, saisie différente : déchiffrement réussi (plus de faux rejet) | ✅ 3 tests unitaires (e-mail, identifiant, enveloppe héritée) |
-| Enveloppe créée avant normalisation toujours restaurable | ✅ Test unitaire (variante brute) |
-| E-mail attendu affiché seulement en cas de vraie différence | ✅ Test unitaire |
-| Compte identique, clé différente : message dédié, sans accuser un autre appareil | ✅ Test unitaire |
-| Identité Google lue sans réseau (coffre) | ✅ Code ; parcours OAuth réel non exercé (🔒 compte Google) |
-| Clé AES-256-GCM, sel de 16 octets, tag GCM validé avant écriture | ✅ Inchangé (tests existants + nouveaux) |
-| Jeton Home Lab hors des réglages en clair | ✅ `SecureLabTokenStore` + migration ; ✅ test avec coffre mémoire |
-| Test IP/ping sans jeton | ✅ Sonde locale réelle (boucle 127.0.0.1) |
-| Sauvegarde automatique armée après validation du jeton | ✅ Test (PUT chiffré reçu, `lab_auto_backup`, `last_backup_target=homeLab`) |
-| Aucun serveur maître, cible Home Lab unique | ✅ Inchangé |
-| Montants, masquage, cinq thèmes, barre basse, argent de tiers | ✅ Aucun de ces chemins modifié ; enveloppe toujours chiffrée, aucun montant en clair |
-| Serveur Home Lab réel et appareil Android | 🔒 Non joints pendant ce tour |
-
----
-
-## 28. Notifications, cauris et profil Google (Étape 31)
-
-Les notifications n'exposent toujours aucun montant : seul le texte du rappel ou de la bienvenue est transmis, désormais en style étendu (`BigTextStyleInformation`) pour qu'il ne soit pas tronqué. Le profil Google (prénom, nom) est lu à la connexion et reste **en mémoire** ; il n'est écrit que dans les réglages locaux (`first_name`, `last_name`), jamais dans une sauvegarde ni dans un journal. L'ajout de la portée `profile` au flux de bureau ne donne accès à aucun fichier supplémentaire : `drive.appdata` reste la seule portée Drive.
-
-| Contrôle | Résultat |
-| --- | --- |
-| Texte complet en `bigText`, sans troncature « … » | ✅ Test unitaire (rappels et bienvenue) |
-| Aucun montant dans les notifications | ✅ Inchangé (contenus et canaux identiques) |
-| Un style par rappel planifié, pas un détail partagé | ✅ Code ; test unitaire du constructeur de style |
-| Profil Google jamais journalisé ni sauvegardé | ✅ Code (session mémoire + réglages locaux uniquement) |
-| Portée Drive inchangée (`drive.appdata`), `profile` en lecture d'identité | ✅ Code |
-| Chiffrement AES-256-GCM, sel, tag, identité de sauvegarde | ✅ Aucun de ces chemins modifié |
-| Montants masqués, rapport/PDF en clair, tiers et dettes isolés | ✅ Inchangé |
-| Cinq thèmes, barre basse non flottante, Home Lab sans serveur maître | ✅ Inchangé |
-| Affichage réel des notifications longues et de la pluie de cauris | 🔒 Appareil Android requis (aucun connecté) |
-| Pré-remplissage depuis un vrai compte Google | 🔒 Compte Google réel requis |
+| Autorisation générale distincte du canal individuel Android | ✅ Code du diagnostic canal `akiba_rappels`; 🔒 `akiba_accueil` et livraison réelle à vérifier sur appareil/API 33+ |
+
+---
+
+## 26. Cause du faux négatif d’autorisation Android (Étape 29)
+
+L’application répondait « Notifications non autorisées par le système » alors qu’Android affichait « Autorisé ». La permission n’était pas en cause : l’initialisation du greffon échouait parce que l’icône `@mipmap/ic_launcher` n’est pas une ressource `drawable` (`getIdentifier` renvoie 0, code `invalid_icon`), et `permissionGranted()` renvoyait faux dès que l’initialisation échouait. Aucun accès aux données financières n’est concerné; masquage, chiffrement, canaux et thèmes sont inchangés.
+
+| Contrôle | Résultat |
+| --- | --- |
+| Lecture de permission indépendante de l’initialisation (`areNotificationsEnabled`) | ✅ Code; test widget avec frontière injectée |
+| Accord système jamais contredit par `permission_handler` | ✅ Code; API native à constater sur appareil |
+| « Reprogrammer » et bienvenue avec miroir local périmé | ✅ 2 tests (widget + unitaire) |
+| Refus système simulé : aucun envoi même si le miroir est vrai | ✅ Test unitaire |
+| Icône `drawable/ic_stat_akiba` résolue et notification réellement affichée | 🔒 Appareil Android requis (aucun connecté) |
+
+---
+
+## 27. Sauvegarde portable et Home Lab en deux étapes (Étape 30)
+
+La clé d'une sauvegarde portable reste dérivée par PBKDF2-HMAC-SHA256 (120 000 itérations) d'une identité Google ; aucune identité de dérivation n'est écrite dans l'enveloppe. Seules les métadonnées d'affichage (`account.id`, `account.email` normalisés) y figurent, pour nommer le compte attendu en cas de refus. L'identité est lue **hors ligne** dans le coffre système, ce qui supprime toute dépendance réseau pour déchiffrer. Le jeton Home Lab quitte les réglages SQLite pour `flutter_secure_storage` et l'ancienne valeur est migrée puis effacée ; il reste envoyé en en-tête `Authorization: Bearer`, jamais dans l'URL.
+
+| Contrôle | Résultat |
+| --- | --- |
+| E-mail normalisé (minuscules, sans espaces), identifiant stable conservé | ✅ Test unitaire |
+| Même compte, saisie différente : déchiffrement réussi (plus de faux rejet) | ✅ 3 tests unitaires (e-mail, identifiant, enveloppe héritée) |
+| Enveloppe créée avant normalisation toujours restaurable | ✅ Test unitaire (variante brute) |
+| E-mail attendu affiché seulement en cas de vraie différence | ✅ Test unitaire |
+| Compte identique, clé différente : message dédié, sans accuser un autre appareil | ✅ Test unitaire |
+| Identité Google lue sans réseau (coffre) | ✅ Code ; parcours OAuth réel non exercé (🔒 compte Google) |
+| Clé AES-256-GCM, sel de 16 octets, tag GCM validé avant écriture | ✅ Inchangé (tests existants + nouveaux) |
+| Jeton Home Lab hors des réglages en clair | ✅ `SecureLabTokenStore` + migration ; ✅ test avec coffre mémoire |
+| Test IP/ping sans jeton | ✅ Sonde locale réelle (boucle 127.0.0.1) |
+| Sauvegarde automatique armée après validation du jeton | ✅ Test (PUT chiffré reçu, `lab_auto_backup`, `last_backup_target=homeLab`) |
+| Aucun serveur maître, cible Home Lab unique | ✅ Inchangé |
+| Montants, masquage, cinq thèmes, barre basse, argent de tiers | ✅ Aucun de ces chemins modifié ; enveloppe toujours chiffrée, aucun montant en clair |
+| Serveur Home Lab réel et appareil Android | 🔒 Non joints pendant ce tour |
+
+---
+
+## 28. Notifications, cauris et profil Google (Étape 31)
+
+Les notifications n'exposent toujours aucun montant : seul le texte du rappel ou de la bienvenue est transmis, désormais en style étendu (`BigTextStyleInformation`) pour qu'il ne soit pas tronqué. Le profil Google (prénom, nom) est lu à la connexion et reste **en mémoire** ; il n'est écrit que dans les réglages locaux (`first_name`, `last_name`), jamais dans une sauvegarde ni dans un journal. L'ajout de la portée `profile` au flux de bureau ne donne accès à aucun fichier supplémentaire : `drive.appdata` reste la seule portée Drive.
+
+| Contrôle | Résultat |
+| --- | --- |
+| Texte complet en `bigText`, sans troncature « … » | ✅ Test unitaire (rappels et bienvenue) |
+| Aucun montant dans les notifications | ✅ Inchangé (contenus et canaux identiques) |
+| Un style par rappel planifié, pas un détail partagé | ✅ Code ; test unitaire du constructeur de style |
+| Profil Google jamais journalisé ni sauvegardé | ✅ Code (session mémoire + réglages locaux uniquement) |
+| Portée Drive inchangée (`drive.appdata`), `profile` en lecture d'identité | ✅ Code |
+| Chiffrement AES-256-GCM, sel, tag, identité de sauvegarde | ✅ Aucun de ces chemins modifié |
+| Montants masqués, rapport/PDF en clair, tiers et dettes isolés | ✅ Inchangé |
+| Cinq thèmes, barre basse non flottante, Home Lab sans serveur maître | ✅ Inchangé |
+| Affichage réel des notifications longues et de la pluie de cauris | 🔒 Appareil Android requis (aucun connecté) |
+| Pré-remplissage depuis un vrai compte Google | 🔒 Compte Google réel requis |
 
 
 ## Complement Etape 32 - diagnostic IA
 
-La detection consulte uniquement la presence des valeurs chiffrees dans les reglages. Les secrets restent dans AiKeyVault et ne sont ni affiches ni journalises. La reponse de test est affichee dans le panneau. Cet appel distinct ne modifie pas le quota quotidien de l assistant.
-
-### Complement du 26/11/2026 — endpoint, panneau de test, zoom et son
-
-| Controle | Resultat |
-| --- | --- |
-| Aucun endpoint demande | L'URL par defaut du fournisseur est resolue localement ; le champ n'apparait que dans les reglages avances replies (`AiProviderSettings.normalizeBaseUrl` refuse ftp et les hotes vides). |
-| Cle active immediatement | `activateAiProviderWithKey` ecrit le fournisseur et `ai_remote_enabled`, jamais la cle ailleurs que dans `AiKeyVault` (AES-256-GCM + cle maitresse systeme). Le masquage bloque toujours l'appel distant. |
-| Panneau de test | `AiTestPanel` n'affiche que la reponse texte ou `AiFailureKind.hint` ; aucune URL, aucun corps brut, aucun en-tete, aucune cle. Les erreurs HTTP sont reduites a une categorie (dont 401/403 = cle refusee, 429 = quota). |
-| Quota | `fetchAiTestReply` est un diagnostic distinct : il ne touche pas `AiQuota`. |
-| Zoom | `AkibaZoom.maxScale = 50` reste une valeur finie : pas de matrice infinie ni de debordement, panoramique borne a 160 dp. |
-| Son | Plan pur, volumes bornes a 1.0 (aucune saturation) ; le son est coupe avec « Reduire les animations » et aucune donnee n'est envoyee. |
-| Sauvegarde auto | En attente hors ligne (`auto_backup_pending_at`), reprise au retour au premier plan et par minuteur ; aucun detail d'URL ou de jeton n'est remonte dans l'interface. |
-| Invariants | AES-256-GCM, masquage, rapport/PDF en clair, isolation tiers et dettes, cinq themes, barre basse non flottante, Home Lab seul : inchanges. |
-| Pincement, son et vraie cle sur appareil | 🔒 Appareil Android et cle API reelle requis |
-
+La detection consulte uniquement la presence des valeurs chiffrees dans les reglages. Les secrets restent dans AiKeyVault et ne sont ni affiches ni journalises. La reponse de test est affichee dans le panneau. Cet appel distinct ne modifie pas le quota quotidien de l assistant.
+
+### Complement du 26/11/2026 — endpoint, panneau de test, zoom et son
+
+| Controle | Resultat |
+| --- | --- |
+| Aucun endpoint demande | L'URL par defaut du fournisseur est resolue localement ; le champ n'apparait que dans les reglages avances replies (`AiProviderSettings.normalizeBaseUrl` refuse ftp et les hotes vides). |
+| Cle active immediatement | `activateAiProviderWithKey` ecrit le fournisseur et `ai_remote_enabled`, jamais la cle ailleurs que dans `AiKeyVault` (AES-256-GCM + cle maitresse systeme). Le masquage bloque toujours l'appel distant. |
+| Panneau de test | `AiTestPanel` n'affiche que la reponse texte ou `AiFailureKind.hint` ; aucune URL, aucun corps brut, aucun en-tete, aucune cle. Les erreurs HTTP sont reduites a une categorie (dont 401/403 = cle refusee, 429 = quota). |
+| Quota | `fetchAiTestReply` est un diagnostic distinct : il ne touche pas `AiQuota`. |
+| Zoom | `AkibaZoom.maxScale = 50` reste une valeur finie : pas de matrice infinie ni de debordement, panoramique borne a 160 dp. |
+| Son | Plan pur, volumes bornes a 1.0 (aucune saturation) ; le son est coupe avec « Reduire les animations » et aucune donnee n'est envoyee. |
+| Sauvegarde auto | En attente hors ligne (`auto_backup_pending_at`), reprise au retour au premier plan et par minuteur ; aucun detail d'URL ou de jeton n'est remonte dans l'interface. |
+| Invariants | AES-256-GCM, masquage, rapport/PDF en clair, isolation tiers et dettes, cinq themes, barre basse non flottante, Home Lab seul : inchanges. |
+| Pincement, son et vraie cle sur appareil | 🔒 Appareil Android et cle API reelle requis |
+
 Verification automatisee du tour : `dart format lib test` propre, `flutter analyze` — **No issues found!**, `flutter test` — **224 tests passes** (dont 17 nouveaux sur le son, le zoom et le panneau de test). Les tests ne remplacent pas un essai sur appareil du pincement, du son et d'une vraie cle.
-
-### Complément du 26/11/2026 — serveur multi-utilisateurs et réponses IA
-
-| Controle | Resultat |
-| --- | --- |
-| Un jeton = un dossier | Nom de dossier nettoyé (lettres, chiffres, `-`, `_`), `..` et vide ramenés à `default` ; comparaison `secrets.compare_digest`. |
-| Aucune fuite entre utilisateurs | Chaque route dérive le dossier du **jeton authentifié** ; aucun nom d'utilisateur accepté depuis le corps ou l'URL. |
-| Enveloppe jamais déchiffrée ni modifiée | `PUT` valide seulement `format == "akiba-backup"` et stocke les octets bruts ; `GET` les rend tels quels ; aucun contenu journalisé. |
-| Erreurs sans fuite | `404` générique, `401` sans indice sur le jeton attendu, `/ping` sans donnée. |
-| Robustesse | Écriture atomique (`os.replace`), historique borné à 30 fichiers, corps limité à 32 Mio. |
-| Corps vide / 404 / 204 | Traités comme « aucune sauvegarde » : plus d'analyse JSON d'un corps vide ni de faux message de format. |
-| Encodage | `PUT` serveur et appels IA en UTF-8 explicite : plus de corps latin1 invalide (cause du format corrompu et du « hors format »). |
-| Réponse IA affichée | Uniquement du texte : ni URL, ni corps brut, ni en-tête, ni clé ; les échecs restent des catégories. |
-| Quota | `fetchAiTestReply` ne touche pas `AiQuota` (test dédié). |
-| Invariants | AES-256-GCM, masquage, rapport/PDF en clair, isolation tiers et dettes, cinq thèmes, barre basse non flottante, Home Lab seul : inchangés. |
-| Serveur CasaOS réel, `docker build`, reboot et appareil Android | 🔒 Non joints pendant ce tour |
-
-Vérification automatisée : `dart format lib test` propre, `flutter analyze` — **No issues found!**, `flutter test` — **241 tests passés**, `python -m py_compile config_serveur/main.py` sans erreur.
-
----
-
-## 27. Nettoyage des réponses IA (27/11/2026)
-
-`AiText` ne lit que la réponse du modèle déjà reçue : aucun appel réseau, aucune
-clé, aucun jeton, aucune donnée financière supplémentaire. Le nettoyage ne
-modifie ni les montants ni les soldes ; il retire uniquement la syntaxe
-(accolades, guillemets, Markdown, fences) avant affichage et avant l'injection
-dans le PDF. En mode masqué, l'assistant ne fait toujours aucun appel distant.
-
-| Contrôle | Résultat |
-| --- | --- |
-| Aucun accès réseau ni au coffre dans `AiText` | ✅ lecture de code |
-| Montants non recalculés, non inventés | ✅ tests |
-| PDF : avis du modèle injecté quand il est lisible | ✅ test (`monthly_report_test.dart`) |
-| Rendu visuel réel assistant / PDF | 🔒 à vérifier sur appareil |
-
----
-
-## 28. Code à 4 chiffres des sauvegardes du serveur (27/11/2026)
-
-Le serveur Home Lab ne dépend plus du compte Google : l'enveloppe version 4 est
-chiffrée AES-256-GCM avec une clé dérivée du code à 4 chiffres et d'un sel
-aléatoire de 16 octets (PBKDF2-HMAC-SHA256, 120 000 tours). Le code vit dans le
-coffre du système, n'est jamais écrit dans l'enveloppe, les réglages ou les
-journaux, et n'est jamais renvoyé dans un message d'erreur.
-
-**Limite assumée** : 10 000 combinaisons seulement. Le code empêche une lecture
-accidentelle et rend la restauration simple sur un autre appareil ; il ne résiste
-pas à un attaquant qui obtiendrait le fichier et disposerait d'un temps de calcul
-important. La confidentialité réelle repose sur l'accès au serveur (jeton) et sur
-la protection du coffre du téléphone. Aucun mécanisme de récupération n'est
-offert : c'est le comportement demandé (code oublié = sauvegarde à écraser,
-redépart à zéro), et il évite qu'un tiers puisse réinitialiser l'accès.
-
-| Contrôle | Résultat |
-| --- | --- |
-| AES-256-GCM, tag validé avant toute écriture | ✅ code et tests |
-| Sel frais par sauvegarde, KDF versionné (`PBKDF2-CODE`) | ✅ `backup_code_test.dart` |
-| Code absent / faux distingués, sans fuite du code saisi | ✅ tests |
-| Code hors réglages, enveloppe, journaux | ✅ test (`settings.raw('backup_code')` vide, enveloppe sans `1234`) |
-| Anciennes enveloppes (Google, clé d'appareil) encore lisibles | ✅ tests |
-| Robustesse réelle du code à 4 chiffres | 🔒 limite documentée, non contournable sans phrase secrète |
-
----
-
-## Revue du 28/11/2026 — file SMS, suppression de compte, sauvegardes
-
-### Nouveaux points contrôlés
-
-| Contrôle | Résultat |
-| --- | --- |
-| Texte des SMS non confirmés | Stocké **uniquement** dans `settings` (SQLCipher AES-256), jamais dans un fichier, `SharedPreferences` ou journal. Déduplication et expiration à 7 jours (aucune accumulation sans limite). ✅ code |
-| Écriture comptable depuis un SMS | Toujours après confirmation dans la modale ; aucune écriture automatique. ✅ code |
-| Suppression de compte — portée locale | `wipeLocalData()` efface `transactions`, `budgets`, `needs`, `debts`, `third_parties`, `savings_pots`, `accounts`, `settings` dans **une transaction** (pas d'état partiel), puis `resetToDefaults()` vide l'état de session (prénom, PIN haché, jetons de réglages). ✅ code |
-| Suppression de compte — secrets hors base | `GoogleDriveService.signOut()` efface jeton d'accès, jeton de rafraîchissement, e-mail et identifiant du coffre système ; `SecureLabTokenStore.delete()` retire le jeton Home Lab ; la clé IA est scellée dans `settings` (donc effacée) ; la photo locale est supprimée. ✅ code |
-| Suppression de compte — distant | `deleteAllBackups()` supprime tous les fichiers `.akiba` de `appDataFolder` ; `deleteRemote()` appelle DELETE sur Home Lab. Un échec est **annoncé** à la personne, pas masqué. ⚠️ non testé contre un vrai Drive / serveur |
-| Sélecteur Google intempestif | Le jeton d'accès est mémorisé dans le coffre et réutilisé jusqu'à expiration ; aucun chemin automatique n'appelle `signIn()`. La fenêtre Google ne peut donc plus apparaître lors d'une simple modification. ✅ code |
-| Notification de reprise | Message fixe, **aucun montant**, aucun nom de fichier, aucun identifiant ; envoi conditionné à l'autorisation système réelle. ✅ test |
-| Tâche d'arrière-plan | Travail borné (une passe de sauvegarde), erreurs avalées avec **type seul** dans les journaux, contrainte réseau `connected`, remplacement de la tâche existante (pas d'empilement). ✅ code |
-
-### Ports et surface réseau
-
-- L'application **n'ouvre aucun port en écoute** sur Android : ni socket serveur, ni
-  serveur embarqué permanent.
-- Seul le flux OAuth **ordinateur** ouvre brièvement une boucle locale
-  (`HttpServer.bind(InternetAddress.loopbackIPv4, 0)`) : port éphémère attribué par
-  le système, lié à `127.0.0.1` seulement, refermé (`force: true`) dans un
-  `finally` dès la réponse ou l'expiration. Aucun écoute sur `0.0.0.0`.
-- `android:usesCleartextTraffic="true"` reste nécessaire pour joindre un Home Lab
-  en HTTP sur une IP privée choisie par la personne. Risque résiduel : un trafic
-  HTTP vers un hôte distant serait autorisé par le système. **Amélioration
-  recommandée** (non faite) : `network-security-config` limitant le clair aux
-  plages privées, ou passage obligatoire du Home Lab en HTTPS.
-- `READ_SMS` / `RECEIVE_SMS` restent demandés à la personne et révocables ; rien
-  n'est lu hors du message reçu, et le récepteur est protégé par
-  `android:permission="android.permission.BROADCAST_SMS"` (aucune application
-  tierce ne peut simuler un SMS financier).
-
-### Limites assumées après cette revue
-
-1. La file SMS ne couvre pas le cas « notification effacée **et** application
-   jamais rouverte » : Android n'a alors livré le texte à personne. Une lecture
-   de la boîte de réception (déjà autorisée) serait nécessaire.
-2. La suppression de compte ne peut pas garantir l'effacement distant hors ligne ;
-   elle le signale explicitement.
-3. Les sauvegardes déjà copiées ailleurs par la personne (Drive synchronisé,
-   exports PDF) ne sont pas concernées par la suppression.
+
+### Complément du 26/11/2026 — serveur multi-utilisateurs et réponses IA
+
+| Controle | Resultat |
+| --- | --- |
+| Un jeton = un dossier | Nom de dossier nettoyé (lettres, chiffres, `-`, `_`), `..` et vide ramenés à `default` ; comparaison `secrets.compare_digest`. |
+| Aucune fuite entre utilisateurs | Chaque route dérive le dossier du **jeton authentifié** ; aucun nom d'utilisateur accepté depuis le corps ou l'URL. |
+| Enveloppe jamais déchiffrée ni modifiée | `PUT` valide seulement `format == "akiba-backup"` et stocke les octets bruts ; `GET` les rend tels quels ; aucun contenu journalisé. |
+| Erreurs sans fuite | `404` générique, `401` sans indice sur le jeton attendu, `/ping` sans donnée. |
+| Robustesse | Écriture atomique (`os.replace`), historique borné à 30 fichiers, corps limité à 32 Mio. |
+| Corps vide / 404 / 204 | Traités comme « aucune sauvegarde » : plus d'analyse JSON d'un corps vide ni de faux message de format. |
+| Encodage | `PUT` serveur et appels IA en UTF-8 explicite : plus de corps latin1 invalide (cause du format corrompu et du « hors format »). |
+| Réponse IA affichée | Uniquement du texte : ni URL, ni corps brut, ni en-tête, ni clé ; les échecs restent des catégories. |
+| Quota | `fetchAiTestReply` ne touche pas `AiQuota` (test dédié). |
+| Invariants | AES-256-GCM, masquage, rapport/PDF en clair, isolation tiers et dettes, cinq thèmes, barre basse non flottante, Home Lab seul : inchangés. |
+| Serveur CasaOS réel, `docker build`, reboot et appareil Android | 🔒 Non joints pendant ce tour |
+
+Vérification automatisée : `dart format lib test` propre, `flutter analyze` — **No issues found!**, `flutter test` — **241 tests passés**, `python -m py_compile config_serveur/main.py` sans erreur.
+
+---
+
+## 27. Nettoyage des réponses IA (27/11/2026)
+
+`AiText` ne lit que la réponse du modèle déjà reçue : aucun appel réseau, aucune
+clé, aucun jeton, aucune donnée financière supplémentaire. Le nettoyage ne
+modifie ni les montants ni les soldes ; il retire uniquement la syntaxe
+(accolades, guillemets, Markdown, fences) avant affichage et avant l'injection
+dans le PDF. En mode masqué, l'assistant ne fait toujours aucun appel distant.
+
+| Contrôle | Résultat |
+| --- | --- |
+| Aucun accès réseau ni au coffre dans `AiText` | ✅ lecture de code |
+| Montants non recalculés, non inventés | ✅ tests |
+| PDF : avis du modèle injecté quand il est lisible | ✅ test (`monthly_report_test.dart`) |
+| Rendu visuel réel assistant / PDF | 🔒 à vérifier sur appareil |
+
+---
+
+## 28. Code à 4 chiffres des sauvegardes du serveur (27/11/2026)
+
+Le serveur Home Lab ne dépend plus du compte Google : l'enveloppe version 4 est
+chiffrée AES-256-GCM avec une clé dérivée du code à 4 chiffres et d'un sel
+aléatoire de 16 octets (PBKDF2-HMAC-SHA256, 120 000 tours). Le code vit dans le
+coffre du système, n'est jamais écrit dans l'enveloppe, les réglages ou les
+journaux, et n'est jamais renvoyé dans un message d'erreur.
+
+**Limite assumée** : 10 000 combinaisons seulement. Le code empêche une lecture
+accidentelle et rend la restauration simple sur un autre appareil ; il ne résiste
+pas à un attaquant qui obtiendrait le fichier et disposerait d'un temps de calcul
+important. La confidentialité réelle repose sur l'accès au serveur (jeton) et sur
+la protection du coffre du téléphone. Aucun mécanisme de récupération n'est
+offert : c'est le comportement demandé (code oublié = sauvegarde à écraser,
+redépart à zéro), et il évite qu'un tiers puisse réinitialiser l'accès.
+
+| Contrôle | Résultat |
+| --- | --- |
+| AES-256-GCM, tag validé avant toute écriture | ✅ code et tests |
+| Sel frais par sauvegarde, KDF versionné (`PBKDF2-CODE`) | ✅ `backup_code_test.dart` |
+| Code absent / faux distingués, sans fuite du code saisi | ✅ tests |
+| Code hors réglages, enveloppe, journaux | ✅ test (`settings.raw('backup_code')` vide, enveloppe sans `1234`) |
+| Anciennes enveloppes (Google, clé d'appareil) encore lisibles | ✅ tests |
+| Robustesse réelle du code à 4 chiffres | 🔒 limite documentée, non contournable sans phrase secrète |
+
+---
+
+## Revue du 28/11/2026 — file SMS, suppression de compte, sauvegardes
+
+### Nouveaux points contrôlés
+
+| Contrôle | Résultat |
+| --- | --- |
+| Texte des SMS non confirmés | Stocké **uniquement** dans `settings` (SQLCipher AES-256), jamais dans un fichier, `SharedPreferences` ou journal. Déduplication et expiration à 7 jours (aucune accumulation sans limite). ✅ code |
+| Écriture comptable depuis un SMS | Toujours après confirmation dans la modale ; aucune écriture automatique. ✅ code |
+| Suppression de compte — portée locale | `wipeLocalData()` efface `transactions`, `budgets`, `needs`, `debts`, `third_parties`, `savings_pots`, `accounts`, `settings` dans **une transaction** (pas d'état partiel), puis `resetToDefaults()` vide l'état de session (prénom, PIN haché, jetons de réglages). ✅ code |
+| Suppression de compte — secrets hors base | `GoogleDriveService.signOut()` efface jeton d'accès, jeton de rafraîchissement, e-mail et identifiant du coffre système ; `SecureLabTokenStore.delete()` retire le jeton Home Lab ; la clé IA est scellée dans `settings` (donc effacée) ; la photo locale est supprimée. ✅ code |
+| Suppression de compte — distant | `deleteAllBackups()` supprime tous les fichiers `.akiba` de `appDataFolder` ; `deleteRemote()` appelle DELETE sur Home Lab. Un échec est **annoncé** à la personne, pas masqué. ⚠️ non testé contre un vrai Drive / serveur |
+| Sélecteur Google intempestif | Le jeton d'accès est mémorisé dans le coffre et réutilisé jusqu'à expiration ; aucun chemin automatique n'appelle `signIn()`. La fenêtre Google ne peut donc plus apparaître lors d'une simple modification. ✅ code |
+| Notification de reprise | Message fixe, **aucun montant**, aucun nom de fichier, aucun identifiant ; envoi conditionné à l'autorisation système réelle. ✅ test |
+| Tâche d'arrière-plan | Travail borné (une passe de sauvegarde), erreurs avalées avec **type seul** dans les journaux, contrainte réseau `connected`, remplacement de la tâche existante (pas d'empilement). ✅ code |
+
+### Ports et surface réseau
+
+- L'application **n'ouvre aucun port en écoute** sur Android : ni socket serveur, ni
+  serveur embarqué permanent.
+- Seul le flux OAuth **ordinateur** ouvre brièvement une boucle locale
+  (`HttpServer.bind(InternetAddress.loopbackIPv4, 0)`) : port éphémère attribué par
+  le système, lié à `127.0.0.1` seulement, refermé (`force: true`) dans un
+  `finally` dès la réponse ou l'expiration. Aucun écoute sur `0.0.0.0`.
+- `android:usesCleartextTraffic="true"` reste nécessaire pour joindre un Home Lab
+  en HTTP sur une IP privée choisie par la personne. Risque résiduel : un trafic
+  HTTP vers un hôte distant serait autorisé par le système. **Amélioration
+  recommandée** (non faite) : `network-security-config` limitant le clair aux
+  plages privées, ou passage obligatoire du Home Lab en HTTPS.
+- `READ_SMS` / `RECEIVE_SMS` restent demandés à la personne et révocables ; rien
+  n'est lu hors du message reçu, et le récepteur est protégé par
+  `android:permission="android.permission.BROADCAST_SMS"` (aucune application
+  tierce ne peut simuler un SMS financier).
+- Le texte du SMS détecté est désormais conservé **chiffré** (AES-256-GCM,
+  Keystore) dans les préférences privées jusqu'à sa remise à l'interface : la
+  personne peut le retrouver même après avoir effacé la notification. Le
+  broadcast interne qui prévient l'application ouverte est limité au paquet
+  (`setPackage`) et reçu par un receiver dynamique `RECEIVER_NOT_EXPORTED`.
+
+### Limites assumées après cette revue
+
+1. La file SMS ne couvre pas les SMS reçus **avant l'installation** de l'Étape
+   52 : Android ne les a jamais livrés au récepteur. Depuis cette étape, la file
+   native chiffrée couvre le cas « notification effacée ou jamais touchée », et
+   la relecture de la boîte (`READ_SMS`) ne sert plus que de repli — permission
+   que le système restreint souvent (`granted=false` sur le téléphone de test).
+2. La suppression de compte ne peut pas garantir l'effacement distant hors ligne ;
+   elle le signale explicitement.
+3. Les sauvegardes déjà copiées ailleurs par la personne (Drive synchronisé,
+   exports PDF) ne sont pas concernées par la suppression.

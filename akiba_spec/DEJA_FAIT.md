@@ -1,13 +1,13 @@
 # DEJA_FAIT — Journal AKIBA
 
-Dernière mise à jour : **28/11/2026** · Étapes **1.1 → 1.3** de la Phase 1, puis
+Dernière mise à jour : **03/12/2026** · Étapes **1.1 → 1.3** de la Phase 1, puis
 **Étapes 4 → 11** (saisie rapide, portefeuille, analyses, profil, assistant IA /
 SMS / sauvegardes, onboarding E1→E11, animations, revue complète et
 configuration release, gestion de la clé IA et cascade de modèles, règles
-complètes des créances et dettes) terminées. Les **Étapes 12 → 32** sont
+complètes des créances et dettes) terminées. Les **Étapes 12 → 52** sont
 également livrées et documentées : profil, IA multi-fournisseurs, rapports PDF,
 sauvegardes Google / Home Lab, notifications complètes, cauris, onboarding
-Google, son de cauri, assistant qui discute et exécute, zoom PDF.
+Google, son de cauri, assistant qui discute et exécute, zoom PDF, puis **Étapes 50 → 52** : logos de notification, comptes et services (logo personnalisé, schéma v4) et file native chiffrée des SMS.
 
 Ce fichier est l'historique de ce qui est réellement codé et vérifié. Il est mis à
 jour après chaque modification, comme demandé dans
@@ -2617,3 +2617,97 @@ téléphone ; notification de test postée (`com.akiba.action.DEBUG_SMS`) et rel
 par `dumpsys notification` : `icon=Icon(typ=RESOURCE pkg=com.akiba.app
 id=0x7f080081)` et `android.largeIcon=Icon(typ=BITMAP size=96x96)`. Aspect réel
 dans la barre d'état et le volet restant à constater à l'œil sur l'appareil.
+
+## Étape 50 — Logo de l’opérateur dans la notification SMS (30/11/2026)
+
+La grande icône de notification affiche désormais le logo officiel du service identifié dans l’émetteur ou le SMS : Flooz/Moov Money, Mixx by Yas ou Orabank. Les autres SMS financiers reconnus sans logo correspondant n’affichent pas de grande icône. Les SMS non financiers restent ignorés par le récepteur.
+
+La petite icône monochrome de la barre d’état reste celle d’AKIBA. Android la dessine à une taille système fixe. La grande icône est elle aussi rendue dans le gabarit du système : augmenter les pixels du bitmap ne permet pas d’en doubler la taille affichée.
+
+**Vérification** : `flutter build apk --debug` OK. La notification n’a pas été installée ni observée sur le téléphone dans ce changement.
+
+## Étape 51 — Comptes et services : type personnalisé, migration et sauvegarde (30/11/2026)
+
+**Page** : *Paramètres → Comptes et services* (`lib/features/profile/accounts_services_page.dart`).
+On y renomme un compte, on choisit son logo dans la galerie (redimensionné à
+512 px, encodé en base64 dans la base chiffrée) et on crée un type personnalisé.
+Le renommage et le logo sont les deux fonctions actives ; la détection SMS et
+les fonctions propres à ces types restent à faire.
+
+**Correction de modèle** : un type personnalisé porte désormais sa propre marque
+`AccountBrand.custom` au lieu d'être enregistré comme `Liquide`. La liste
+`AccountBrand.predefined` (Liquide, Flooz, Mixx by Yas, Orabank) alimente
+l'onboarding et le sélecteur « Support » du portefeuille, qui n'expose donc plus
+« Personnalisé » ; un compte déjà personnalisé garde néanmoins son type affiché
+quand on le modifie.
+
+**Migration** : schéma v4, `ALTER TABLE accounts ADD COLUMN custom_logo_data
+TEXT`, puis reconstruction de `v_account_balances` avec la nouvelle colonne.
+L'identifiant du compte ne change pas, donc les transactions existantes
+restent rattachées et les soldes sont identiques après migration.
+
+**Sauvegarde** : `Account.toRow`/`fromRow` transportent `custom_logo_data`
+(l'absence de la clé dans une ancienne sauvegarde donne `null`). À la
+restauration, la sauvegarde redevient la source de vérité du nom, du type et du
+logo, même si l'appareil cible a déjà semé les comptes par défaut — les
+identifiants étant stables, les mouvements suivent. Le semis initial
+(`ensureDefaultAccounts`) ne s'exécute que sur une base sans compte : un
+renommage n'est jamais écrasé au démarrage.
+
+**Vérifications** : `flutter analyze` ciblé sur 13 fichiers → *No issues found!* ;
+`flutter test test/database_test.dart test/restore_foreign_keys_test.dart` → 17
+tests verts (dont migration v3 → v4 préservant compte, transaction et solde, et
+restauration d'un type personnalisé avec son logo) ;
+`flutter test test/onboarding_local_restore_test.dart test/lab_user_folder_test.dart`
+→ 11 tests verts. La page n'a pas été ouverte sur le téléphone dans cette étape.
+
+## Étape 52 — Opération perdue quand la notification est effacée (30/11/2026)
+
+**Signalement** : un SMS financier est bien détecté et la notification arrive ;
+touchée, elle ouvre la page Notifications avec la demande de confirmation. Mais
+si on efface la notification sans la toucher et qu'on ouvre l'application,
+l'opération n'apparaît pas.
+
+- **Cause réelle** : le seul filet de secours était la relecture de la boîte
+  (`readRecentSms`), qui exige `READ_SMS`. Sur le téléphone, cette permission
+  restreinte est **`granted=false`** (`adb shell dumpsys package com.akiba.app`)
+  alors que `RECEIVE_SMS` et `POST_NOTIFICATIONS` sont accordées : le récepteur
+  reçoit bien le SMS, poste la notification, mais `_importRecentSms` sortait
+  immédiatement (`canReadSms() == false`). Le texte n'existait donc que dans
+  l'`Intent` de la notification ; l'effacer le perdait définitivement.
+- **File native chiffrée** : `PendingSmsVault.kt`. Le récepteur dépose le texte
+  **au moment de la réception** (20 entrées au plus, oubli après 7 jours,
+  dédoublonnage par corps) dans les préférences privées de l'application,
+  chiffrées en AES-256-GCM avec une clé non exportable du Keystore Android.
+  Aucun SMS en clair sur le disque ; si le chiffrement échoue, rien n'est écrit.
+- **Lecture par Flutter** : `consumePendingSms` vide la file et renvoie
+  `{open, items}` (`SmsBridge.consumePending` → `SmsBatch`). `AkibaShell` vide
+  la file au démarrage, à chaque `AppLifecycleState.resumed` et à l'ouverture de
+  la page Notifications. Chaque texte passe par la file de validation habituelle
+  (déduplication par référence), sans écriture comptable.
+- **Ouverture de la page** : `open` n'est vrai que si la personne a **touché la
+  notification** ; une détection silencieuse met à jour la pastille sans
+  déplacer l'écran.
+- **Application ouverte** : le récepteur envoie un broadcast interne
+  (`com.akiba.action.SMS_DETECTED`, application seulement) que `MainActivity`
+  relaie à Flutter (`akiba/sms_events`, désormais `{open, items}`) : un SMS reçu
+  pendant l'utilisation est visible immédiatement, même notification effacée.
+- **Bug de file corrigé** : `PendingSmsStore.add` relisait la file avec la date
+  du SMS importé ; une entrée déjà en file, plus récente, était vue comme
+  « future », marquée traitée et supprimée. La relecture se fait maintenant à
+  l'instant présent, et une date future (horloge décalée) n'invalide plus une
+  entrée. Test de régression ajouté.
+- **Repli inchangé** : le scan `READ_SMS` reste en second recours pour les SMS
+  antérieurs à l'installation ; son absence n'est plus bloquante.
+
+**Vérifications** : `flutter analyze` ciblé (4 fichiers) → *No issues found!* ;
+`flutter test test/pending_sms_test.dart` → 15 tests verts (dont le nouveau cas
+de non-régression) ; `flutter build apk --debug` OK ; APK installée ; SMS de test
+envoyé **application arrêtée** (`com.akiba.action.DEBUG_SMS`, 1 500 FCFA
+« Transfert reussi · 041199887766 ») → notification postée, journal
+`AKIBA_SMS`, et `shared_prefs/akiba_pending_sms.xml` contient la file chiffrée
+(illisible en clair) ; ouverture de l'application par l'icône, **sans toucher la
+notification** → le fichier est vidé, aucune erreur Flutter dans `logcat`.
+Reste à constater à l'œil sur le téléphone : la fiche « Transfert envoyé ·
+1 500 FCFA » dans la page Notifications, et le parcours notification effacée →
+retour dans l'app.

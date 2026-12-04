@@ -1,5 +1,8 @@
 # AKIBA
 
+> **Dernière mise à jour** : 03/12/2026 · version `1.0.0+1` · Étapes **1.1 → 52**
+> documentées, APK release compilée (`build/app/outputs/flutter-apk/app-release.apk`).
+
 **AKIBA** est une tirelire numérique en **FCFA**, pensée pour un usage réel :
 hors ligne d'abord, chiffrée sur l'appareil, lisible en une seconde. Elle suit
 l'argent du quotidien — comptes Mobile Money (Flooz, Mixx by Yas), banque,
@@ -55,13 +58,14 @@ Captures prises sur un téléphone Android, interface en français et thème cla
 | **Budgets** | Enveloppes mensuelles par catégorie avec seuils d'alerte |
 | **Épargne** | Coffres avec objectif, versement déduit du compte choisi, messages d'encouragement |
 | **Dettes et créances** | Personnes, montants, échéances, rappels, remboursements partiels |
-| **SMS financiers (M13)** | Détection locale des SMS Flooz / Mixx by Yas / banques ; avec l'autorisation SMS Android, AKIBA relit aussi jusqu'à 200 SMS des 30 derniers jours pour retrouver les opérations manquées. File chiffrée, dédoublonnée ; une fiche préremplie s'ouvre, la personne valide ou ignore, jamais d'écriture automatique. Notification touchée ou non : la file est relue à chaque retour dans l'application, donc effacer la notification ne perd pas l'opération |
+| **SMS financiers (M13)** | Détection locale des SMS Flooz / Mixx by Yas / banques. Le récepteur Android **dépose le texte dès la réception** dans une file native chiffrée (AES-256-GCM, clé du Keystore) : effacer la notification, ou ne jamais la toucher, ne perd plus l'opération. Flutter vide cette file au démarrage, à chaque retour au premier plan et à l'ouverture de la page Notifications. Un second filet relit jusqu'à 200 SMS des 30 derniers jours (uniquement si la permission `READ_SMS` est accordée, ce qui est rare : Android la restreint). File dédoublonnée ; une fiche préremplie s'ouvre, la personne valide ou ignore, jamais d'écriture automatique |
 | **Assistant** | Discussion (texte ou dictée) pour interroger ses chiffres et créer des opérations, avec fournisseurs IA au choix et quota quotidien |
 | **Analyses** | Répartition des dépenses, tendances, besoins priorisés, bilans mensuels |
 | **Rapport mensuel** | Génération **locale** d'un PDF mis en page (chiffres, avis de l'assistant) ; partage par la feuille du système ou copie vers le serveur personnel |
 | **Sauvegarde** | Google Drive (espace applicatif) ou serveur auto-hébergé, enveloppe chiffrée, historique, restauration sur un appareil neuf |
 | **Sécurité** | Code PIN (PBKDF2), biométrie facultative, verrouillage au retour d'arrière-plan, base SQLCipher |
 | **Apparence** | Thèmes clairs/sombres inspirés du pagne, animations réduites, français et anglais, FCFA et formats de date |
+| **Comptes et services** | *Profil → Comptes et services* : renommer un compte, choisir son logo dans la galerie (redimensionné à 512 px, stocké dans la base chiffrée) et créer un type personnalisé (`AccountBrand.custom`, schéma v4) |
 
 ---
 
@@ -196,8 +200,12 @@ Notes :
 - Le récepteur de test SMS (`DebugSmsReceiver`) n'est déclaré que dans
   `android/app/src/debug/AndroidManifest.xml` : il **n'existe pas** dans un
   build release.
-- La signature de release se configure dans `android/app/build.gradle.kts` ;
-  aucun magasin de clés n'est versionné dans ce dépôt.
+- La signature de release se configure via `android/key.properties` (lu par
+  `android/app/build.gradle.kts`, jamais versionné) ; sans ce fichier, la build
+  release reste **signée en debug** : elle s'installe par `adb install -r` en
+  remplacement d'une APK debug, mais doit être signée d'une vraie clé avant
+  toute publication. Fichier produit :
+  `build/app/outputs/flutter-apk/app-release.apk`.
 - `assets/config/google_oauth.json` contient l'identifiant client OAuth
   Android (pas de secret). Il est produit par `tool/sync_oauth_secrets.dart`.
 
@@ -317,8 +325,10 @@ jamais saisi : il vient du profil.
   système** (Keystore Android / DPAPI), jamais dans la base de réglages.
 - Le serveur ne journalise ni montant ni contenu ; les messages d'erreur ne
   recopient jamais le jeton.
-- Les SMS ne sont **jamais** enregistrés en clair : seul l'extrait utile est
-  conservé, dans la base chiffrée, et supprimé après décision.
+- Les SMS ne sont **jamais** enregistrés en clair : le texte attend soit dans
+  la base chiffrée SQLCipher, soit dans la file native du récepteur (préférences
+  privées, AES-256-GCM avec une clé non exportable du Keystore), et il est
+  supprimé dès qu'il est remis à l'interface ou après sept jours.
 
 Détails et historique des correctifs : `akiba_spec/REVUE_SECURITE.md`.
 
@@ -349,8 +359,8 @@ Détails et historique des correctifs : `akiba_spec/REVUE_SECURITE.md`.
 | `401` | jeton différent de `SHARED_TOKEN` | recopier le jeton, puis `docker compose up -d` (un `restart` ne relit pas l'environnement) |
 | Sauvegardes mélangées entre deux personnes | même prénom + nom de profil, ou aucun nom (`default/`) | corriger le prénom et le nom dans Profil : le dossier du serveur en découle automatiquement |
 | Rapport PDF absent du serveur | ancien serveur qui refusait `pdf-base64` | mettre à jour `config_serveur/main.py` et recréer le conteneur |
-| Dépôt ou retrait SMS **non détecté**, aucune notification | autorisation **SMS** jamais accordée, ou retirée depuis les réglages d'Android | Profil → SMS → « Activer la détection » ; vérifier `adb shell dumpsys package com.akiba.app \| grep RECEIVE_SMS` (`granted=false` = rien ne peut arriver) |
-| Notification arrivée mais opération **absente** de la page Notifications | notification effacée sans être touchée alors que l'application restait en arrière-plan | corrigé : la boîte est relue à chaque retour au premier plan et à l'ouverture de la page. Si rien n'apparaît, vérifier `READ_SMS` (`granted=false` = aucune relecture possible) |
+| Dépôt ou retrait SMS **non détecté**, aucune notification | autorisation **SMS** jamais accordée, ou retirée depuis les réglages d'Android | Profil → SMS → « Activer la détection » ; vérifier `adb shell dumpsys package com.akiba.app \| grep RECEIVE_SMS` (`granted=false` = rien ne peut arriver). `READ_SMS` à `granted=false` est normal et sans conséquence depuis l'Étape 52 |
+| Notification arrivée mais opération **absente** de la page Notifications | notification effacée sans être touchée (`READ_SMS` était le seul filet et Android le refuse souvent : `granted=false`) | corrigé : le récepteur enregistre lui-même le SMS dans une file native chiffrée, vidée au démarrage et à chaque retour dans l'application — plus besoin de `READ_SMS`. Si l'opération manque encore, vérifier `adb shell run-as com.akiba.app ls shared_prefs` après le SMS (un `akiba_pending_sms.xml` doit apparaître) et le journal `AKIBA_SMS` |
 | `flutter test` : fichier verrouillé `sqlcipher.dll` | processus précédent encore actif | relancer la commande |
 
 ---

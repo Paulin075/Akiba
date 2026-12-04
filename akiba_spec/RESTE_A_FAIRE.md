@@ -1,13 +1,14 @@
 # RESTE_A_FAIRE — Feuille de route AKIBA
 
-Dernière mise à jour : **28/11/2026** · Référence : `Cahier des charges AKIBA.md`
+Dernière mise à jour : **03/12/2026** · Référence : `Cahier des charges AKIBA.md`
 v2.0 + `akiba_animations_notifications_regles..txt`.
 
 Légende : ✅ fait · 🚧 en cours · ⬜ à faire · 🔒 dépend d'une décision ou d'un accès externe.
 
-> État au 25/11/2026 : les Étapes 1.1 → 1.3 puis 4 → 32 sont livrées et
-> documentées ; la Phase 9 (release) est préparée mais **non compilée** faute de
-> mode développeur Windows sur le poste. Les règles du module IA et du module
+> État au 03/12/2026 : les Étapes 1.1 → 1.3 puis 4 → 52 sont livrées et
+> documentées ; la Phase 9 (release) est préparée et l'APK release se compile
+> (signée en debug tant qu'aucun `android/key.properties` n'est fourni) avant
+> d'être installée sur le téléphone. Les règles du module IA et du module
 > Créances et dettes sont formalisées dans
 > `akiba_spec/regles_modules_ia_et_dettes.md` ; celles de la photo de profil, du
 > quota IA, de Google Drive et du Home Lab dans
@@ -783,3 +784,15 @@ Reste ouvert : rendu visuel de la transition et des messages non observé sur ap
 - Fait : README (aperçu avec captures dans `akiba_spec/captures/`, ligne SMS, entree de depannage).
 - Verifie : `flutter analyze` cible sans issue ; `pending_sms_test`, `core_test`, `sms_welcome_test` -> 78 tests verts.
 - Reste a verifier sur telephone : envoi reel, notification effacee sans la toucher, retour dans l'app -> la fiche doit apparaitre dans la page Notifications ; puis verification que la page se met a jour sans la rouvrir quand un second SMS arrive.
+
+### Etape 49 - File SMS native chiffree, independante de READ_SMS (30/11/2026)
+
+- Diagnostique : sur le telephone, `READ_SMS` est `granted=false` (permission restreinte par Android) alors que `RECEIVE_SMS` et `POST_NOTIFICATIONS` sont accordees. La relecture de la boite etait le seul recours quand la notification n'etait pas touchee : elle sortait immediatement, et le texte du SMS (present uniquement dans l'Intent de la notification) etait perdu en effacant celle-ci.
+- Fait : `PendingSmsVault.kt` - le recepteur enregistre le SMS des la reception dans une file native (20 entrees, 7 jours, dedoublonnee) chiffree en AES-256-GCM avec une cle non exportable du Keystore Android. Aucun texte en clair sur disque ; en cas d'echec du chiffrement, rien n'est ecrit.
+- Fait : `consumePendingSms` vide la file et renvoie `{open, items}` ; `SmsBridge.consumePending()` expose un `SmsBatch`. `AkibaShell` vide la file au demarrage, a chaque retour au premier plan et a l'ouverture de la page Notifications. `open` n'est vrai que si la notification a ete touchee.
+- Fait : un SMS recu application ouverte est pousse immediatement vers Flutter par un broadcast interne (`com.akiba.action.SMS_DETECTED`, relaye dans `akiba/sms_events` par `MainActivity`), sans ouvrir de page de force.
+- Fait : `PendingSmsStore.add` ne relit plus la file avec la date du SMS importe (une entree plus recente etait vue comme « future », marquee traitee et supprimee) ; une date future n'invalide plus une entree. Test de regression ajoute.
+- Fait : README (ligne M13, securite, depannage `READ_SMS`), `REVUE_SECURITE.md`, `DEJA_FAIT.md` Etape 52.
+- Verifie : `flutter analyze` cible sans issue ; `pending_sms_test` -> 15 tests verts ; `flutter build apk --debug` OK ; APK installee ; SMS de test application arretee, notification non touchee : `shared_prefs/akiba_pending_sms.xml` rempli (chiffre) puis vide a l'ouverture de l'app, aucune erreur Flutter.
+- Reste a verifier sur telephone : fiche visible dans la page Notifications apres ce parcours, et ouverture automatique de la page quand la notification est touchee.
+- Limite connue : sans `READ_SMS`, les SMS recus **avant l'installation** de cette version ne sont pas rattrapables (le recepteur ne les a jamais vus).
